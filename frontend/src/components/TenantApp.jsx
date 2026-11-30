@@ -1199,10 +1199,15 @@ function Apartment({ property }) {
     .catch(() => { setData({ devices: [] }); setLoading(false) })
 
   useEffect(() => { load() }, [])
-  // Опресняване през 30 сек, докато табът е отворен
+  // Опресняване на 5 мин и само докато страницата се вижда. Всяко опресняване
+  // е заявка към Tuya, а безплатният лимит е общ и месечен — на 30 сек една
+  // отворена страница изяждаше стотици заявки на час. След натискане на бутон
+  // и при връщане към страницата се опреснява веднага.
   useEffect(() => {
-    const id = setInterval(load, 30000)
-    return () => clearInterval(id)
+    const id = setInterval(() => { if (!document.hidden) load() }, 5 * 60 * 1000)
+    const onVisible = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible) }
   }, [])
 
   const toggle = async (d) => {
@@ -1272,6 +1277,10 @@ function Apartment({ property }) {
 
       {err && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-2 text-sm">{err}</div>}
 
+      {data?.cloud_unavailable && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3 text-sm">⏳ {tr('apt.cloudDown')}</div>
+      )}
+
       {devices.length === 0 ? (
         <div className="bg-white rounded-lg p-4 text-sm text-gray-500 text-center">{tr('apt.none')}</div>
       ) : devices.map(d => (
@@ -1284,7 +1293,7 @@ function Apartment({ property }) {
               )}
               <div className="text-xs text-gray-500">
                 {d.status?.online === false
-                  ? <span className="text-amber-600">⚠️ {tr('apt.offline')}</span>
+                  ? <span className="text-amber-600">⚠️ {tr(d.status?.cloud ? 'apt.cloudShort' : 'apt.offline')}</span>
                   : d.controllable
                     ? (d.type === 'curtain'
                         ? (d.status?.on ? '🪟 ' + tr('apt.stateOpen') : '🪟 ' + tr('apt.stateClosed'))
