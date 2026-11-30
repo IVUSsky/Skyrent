@@ -603,9 +603,13 @@ module.exports = function(db) {
     try {
       const propId = tenantPropertyId(req.user.id);
       const list = devicesForTenant(db, propId);
+      const rows = new Map(list.map(d => [d.id,
+        db.prepare('SELECT tuya_device_id, ir_remote_id FROM smart_devices WHERE id=?').get(d.id)]));
+      // Всички уреди на апартамента се четат с една заявка към Tuya (лимитът е в заявки)
+      const peers = list.filter(d => !d.infrared).map(d => rows.get(d.id)?.tuya_device_id).filter(Boolean);
       const withStatus = [];
       for (const d of list) {
-        const row = db.prepare('SELECT tuya_device_id, ir_remote_id FROM smart_devices WHERE id=?').get(d.id);
+        const row = rows.get(d.id);
         let st;
         if (d.infrared) {
           // Инфраред: Tuya пази последната ИЗПРАТЕНА команда, не реалното
@@ -615,12 +619,16 @@ module.exports = function(db) {
             st = { ...ac, last_command_only: true };
           } catch (e) { st = { error: e.message }; }
         } else {
-          st = await deviceStatus(row.tuya_device_id);
+          st = await deviceStatus(row.tuya_device_id, peers);
         }
         withStatus.push({ ...d, status: st });
       }
       const totalW = withStatus.reduce((s, d) => s + (d.status?.power_w || 0), 0);
-      res.json({ ok: true, property_id: propId, devices: withStatus, total_power_w: Math.round(totalW * 10) / 10 });
+      // Облакът отказва за ВСИЧКИ уреди → проблемът е при връзката с Tuya, не в
+      // апартамента. Порталът казва това с едно изречение вместо „няма връзка" на всеки ред.
+      const cloudUnavailable = withStatus.length > 0 && withStatus.every(d => d.status?.cloud || d.status?.error);
+      res.json({ ok: true, property_id: propId, devices: withStatus, cloud_unavailable: cloudUnavailable,
+        total_power_w: Math.round(totalW * 10) / 10 });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
@@ -661,6 +669,7 @@ module.exports = function(db) {
             ...(req.body.mode != null ? { mode: req.body.mode } : {}),
           }));
       } catch (_) {}
+      if (r.quota) return res.status(503).json({ error: 'Временно няма връзка с облака на устройствата — опитай пак по-късно. Проблемът не е в апартамента.', cloud_unavailable: true });
       if (!r.ok) return res.status(502).json({ error: 'Устройството не отговори — опитай пак след малко' });
       res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }

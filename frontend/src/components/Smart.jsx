@@ -146,10 +146,14 @@ function DeviceCard({ device, API, properties, onDelete, onTypeChange, onTenantC
       .catch(() => setLoading(false))
   }, [API, device.id])
 
+  // На 5 мин и само докато страницата се вижда: всяко четене е заявка към
+  // Tuya, а безплатният месечен лимит е общ за всички уреди и за соларния контролер.
   useEffect(() => {
     loadStatus()
-    const interval = setInterval(loadStatus, 30000) // refresh every 30s
-    return () => clearInterval(interval)
+    const interval = setInterval(() => { if (!document.hidden) loadStatus() }, 5 * 60 * 1000)
+    const onVisible = () => { if (!document.hidden) loadStatus() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', onVisible) }
   }, [loadStatus])
 
   const isCurtain = String(device.type || '').toLowerCase() === 'curtain'
@@ -243,6 +247,11 @@ function DeviceCard({ device, API, properties, onDelete, onTypeChange, onTenantC
 
       {/* Климатик без Wi-Fi: избор на „дистанционно" в инфраред контролера */}
       {device.type === 'ir_ac' && <IrRemotePicker device={device} API={API} />}
+
+      {/* Облакът отказва (напр. изчерпан месечен лимит на Tuya) — казваме защо, вместо празни „—" */}
+      {status?.error && !loading && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2 text-xs mb-3">⚠️ {status.error}</div>
+      )}
 
       {/* Live metrics */}
       {status && !loading && (

@@ -1,5 +1,5 @@
 const express = require('express');
-const { tuyaRequest, switchDevice, curtainCommand } = require('../lib/tuyaClient');
+const { tuyaRequest, statusList, isQuotaError, switchDevice, curtainCommand } = require('../lib/tuyaClient');
 const { listRemotes: listIrRemotes, acCommand: irAcCommand } = require('../lib/tuyaIr');
 const { listAllDevicesAnyWay, describeDevices } = require('../lib/tuyaDiscover');
 
@@ -110,7 +110,12 @@ module.exports = function(db) {
       const dev = db.prepare('SELECT * FROM smart_devices WHERE id=?').get(req.params.id);
       if (!dev) return res.status(404).json({ error: 'Device not found' });
 
-      const data = await tuyaRequest('GET', `/v1.0/devices/${dev.tuya_device_id}/status`);
+      // Картите в „Смарт" питат една след друга — първата прочита всички
+      // уреди с една заявка, останалите взимат от кеша (лимитът на Tuya е в заявки).
+      const peers = db.prepare('SELECT tuya_device_id FROM smart_devices WHERE tuya_device_id IS NOT NULL').all()
+        .map(r => r.tuya_device_id);
+      const data = await statusList(dev.tuya_device_id, peers);
+      if (isQuotaError(data)) return res.status(503).json({ error: data.msg, cloud_unavailable: true });
       if (!data.success) return res.status(500).json({ error: data.msg });
 
       // Parse DPs into readable format
