@@ -1,5 +1,6 @@
 const express = require('express');
 const { tuyaRequest, statusList, isQuotaError, switchDevice, curtainCommand } = require('../lib/tuyaClient');
+const { controlVia, setControlVia, sharingTasks, markSharing, setAccount } = require('../lib/smartlifeSharing');
 const { listRemotes: listIrRemotes, acCommand: irAcCommand } = require('../lib/tuyaIr');
 const { listAllDevicesAnyWay, describeDevices } = require('../lib/tuyaDiscover');
 
@@ -12,6 +13,38 @@ module.exports = function(db) {
   // ALTER-ите оттук никога не стигаха до org базите и колоната
   // tenant_control липсваше на ПРОД (виж коментара в migrations.js).
   // ── GET /api/smart/devices — list configured devices ────────
+  // ── Споделяне със Smart Life (lib/smartlifeSharing.js) ───────────────
+  // Списък „какво да споделя / да махна" + режимът на управление.
+  router.get('/sharing', (req, res) => {
+    try {
+      res.json({ ok: true, control_via: controlVia(db), tasks: sharingTasks(db) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  router.post('/sharing/mode', (req, res) => {
+    try {
+      res.json({ ok: true, control_via: setControlVia(db, req.body?.mode) });
+    } catch (err) { res.status(400).json({ error: err.message }); }
+  });
+
+  // { action: 'shared' | 'unshared' } — отметка, че е направено в приложението
+  router.post('/sharing/:contractId', (req, res) => {
+    try {
+      const r = markSharing(db, Number(req.params.contractId), req.body?.action);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ ok: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Акаунтът на наемателя, ако го знаеш ти, а не го е написал той
+  router.post('/sharing/:contractId/account', (req, res) => {
+    try {
+      const r = setAccount(db, Number(req.params.contractId), req.body?.account);
+      if (!r.ok) return res.status(r.status).json({ error: r.error === 'invalid_account' ? 'Въведи имейл или телефон' : r.error });
+      res.json({ ok: true, account: r.account });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
   router.get('/devices', (req, res) => {
     try {
       const rows = db.prepare(`

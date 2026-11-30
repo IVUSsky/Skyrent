@@ -39,6 +39,7 @@ const ticketUpload = multer({ storage: ticketStorage, limits: { fileSize: 10 * 1
 const { devicesForTenant, assertTenantMayControl } = require('../lib/tenantDeviceAccess');
 const { deviceStatus, switchDevice, curtainCommand, configured: tuyaConfigured } = require('../lib/tuyaClient');
 const { acStatus: irAcStatus, acCommand: irAcCommand } = require('../lib/tuyaIr');
+const { controlVia, setAccount: setSmartlifeAccount } = require('../lib/smartlifeSharing');
 
 module.exports = function(db) {
   const router = express.Router();
@@ -204,6 +205,16 @@ module.exports = function(db) {
       ORDER BY created_at DESC LIMIT 1
     `).get(userId);
     return row ? row.property_id : null;
+  }
+
+  // Активният договор на наемателя за този имот (за споделянето в Smart Life).
+  function tenantActiveContract(userId, propertyId) {
+    if (!propertyId) return null;
+    return db.prepare(`
+      SELECT id, smartlife_account, smartlife_shared_at FROM contracts
+      WHERE tenant_user_id=? AND property_id=? AND status='active'
+      ORDER BY created_at DESC LIMIT 1
+    `).get(userId, propertyId) || null;
   }
 
   // Връща Set от scope-ове за всички активни договори на наемателя.
@@ -627,13 +638,41 @@ module.exports = function(db) {
       // Облакът отказва за ВСИЧКИ уреди → проблемът е при връзката с Tuya, не в
       // апартамента. Порталът казва това с едно изречение вместо „няма връзка" на всеки ред.
       const cloudUnavailable = withStatus.length > 0 && withStatus.every(d => d.status?.cloud || d.status?.error);
-      res.json({ ok: true, property_id: propId, devices: withStatus, cloud_unavailable: cloudUnavailable,
-        total_power_w: Math.round(totalW * 10) / 10 });
+
+      // Режим Smart Life: уредите, които наемателят може да управлява, му се
+      // споделят в приложението; порталът само показва (виж lib/smartlifeSharing.js).
+      const via = controlVia(db);
+      let smartlife = null;
+      let devices = withStatus;
+      if (via === 'smartlife') {
+        devices = withStatus.map(d => ({ ...d, via_app: d.controllable, controllable: false }));
+        const c = tenantActiveContract(req.user.id, propId);
+        if (c && devices.some(d => d.via_app)) {
+          smartlife = { account: c.smartlife_account || null, shared: !!c.smartlife_shared_at };
+        }
+      }
+      res.json({ ok: true, property_id: propId, devices, cloud_unavailable: cloudUnavailable,
+        control_via: via, smartlife, total_power_w: Math.round(totalW * 10) / 10 });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Наемателят казва с кой акаунт в Smart Life да му се споделят уредите.
+  router.post('/apartment/smartlife', (req, res) => {
+    try {
+      const propId = tenantPropertyId(req.user.id);
+      const c = tenantActiveContract(req.user.id, propId);
+      if (!c) return res.status(404).json({ error: 'Няма активен договор' });
+      const r = setSmartlifeAccount(db, c.id, req.body?.account);
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      res.json({ ok: true, account: r.account, changed: r.changed });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
   router.post('/apartment/devices/:id/control', async (req, res) => {
     try {
+      if (controlVia(db) === 'smartlife') {
+        return res.status(409).json({ error: 'Уредите се управляват от приложението Smart Life', control_via: 'smartlife' });
+      }
       const propId = tenantPropertyId(req.user.id);
       const chk = assertTenantMayControl(db, propId, Number(req.params.id));
       if (!chk.ok) return res.status(chk.status).json({ error: chk.error });

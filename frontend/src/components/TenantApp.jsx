@@ -1186,6 +1186,73 @@ function TenantTickets() {
 
 // Устройствата в апартамента: консумация на живо + управление на разрешеното.
 // Данните идват от /api/tenant/apartment — tuya id-тата не стигат до браузъра.
+// Управление през Smart Life: наемателят пише акаунта си, собственикът му
+// споделя уредите в приложението (бекенд: lib/smartlifeSharing.js).
+const SMARTLIFE_IOS = 'https://apps.apple.com/app/smart-life-smart-living/id1115101477'
+const SMARTLIFE_ANDROID = 'https://play.google.com/store/apps/details?id=com.tuya.smartlife'
+
+function SmartLifeCard({ info, onSaved }) {
+  const { t: tr } = useTenantI18n()
+  const [editing, setEditing] = useState(!info.account)
+  const [value, setValue] = useState(info.account || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const save = async () => {
+    setSaving(true); setError('')
+    try {
+      const r = await apiFetch(`${API}/api/tenant/apartment/smartlife`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account: value }),
+      })
+      if (!r.ok) { setError(tr('sl.badAccount')); return }
+      setEditing(false)
+      onSaved()
+    } catch (_) { setError(tr('apt.err')) }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="bg-white border border-emerald-200 rounded-xl p-4 text-sm space-y-3">
+      <div>
+        <div className="font-semibold text-slate-800">📱 {tr('sl.title')}</div>
+        <div className="text-gray-600 mt-0.5">{tr('sl.intro')}</div>
+      </div>
+      {info.shared ? (
+        <div className="bg-emerald-50 text-emerald-800 rounded-lg p-2">✅ {tr('sl.shared')}</div>
+      ) : (
+        <ol className="list-decimal pl-5 space-y-1 text-gray-700">
+          <li>
+            {tr('sl.step1')}{' '}
+            <a href={SMARTLIFE_IOS} target="_blank" rel="noreferrer" className="text-blue-700 underline">App Store</a>
+            {' · '}
+            <a href={SMARTLIFE_ANDROID} target="_blank" rel="noreferrer" className="text-blue-700 underline">Google Play</a>
+          </li>
+          <li>{tr('sl.step2')}</li>
+          <li>{tr('sl.step3')}</li>
+        </ol>
+      )}
+      {editing ? (
+        <div className="flex gap-2">
+          <input value={value} onChange={e => setValue(e.target.value)} placeholder={tr('sl.placeholder')}
+            inputMode="email" autoComplete="email"
+            className="flex-1 min-w-0 border rounded-lg px-3 py-2 text-sm" />
+          <button onClick={save} disabled={saving || !value.trim()}
+            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium disabled:opacity-50">
+            {saving ? tr('apt.working') : tr('sl.save')}
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2 text-gray-600">
+          <span className="truncate">Smart Life: <b className="text-slate-800">{info.account}</b></span>
+          <button onClick={() => setEditing(true)} className="text-blue-700 underline text-xs shrink-0">{tr('sl.change')}</button>
+        </div>
+      )}
+      {!editing && !info.shared && <div className="text-xs text-gray-500">{tr('sl.waiting')}</div>}
+      {error && <div className="text-xs text-red-700">{error}</div>}
+    </div>
+  )
+}
+
 function Apartment({ property }) {
   const { t: tr } = useTenantI18n()
   const [data, setData] = useState(null)
@@ -1263,7 +1330,9 @@ function Apartment({ property }) {
         </div>
       )}
 
-      {devices.length > 0 && (
+      {data?.smartlife && <SmartLifeCard info={data.smartlife} onSaved={load} />}
+
+      {devices.length > 0 && data?.control_via !== 'smartlife' && (
         <details className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-sm">
           <summary className="cursor-pointer font-semibold text-blue-900">ℹ️ {tr('apt.howTitle')}</summary>
           <ul className="mt-2 space-y-1 text-blue-900/90 text-xs list-disc pl-4">
@@ -1294,7 +1363,7 @@ function Apartment({ property }) {
               <div className="text-xs text-gray-500">
                 {d.status?.online === false
                   ? <span className="text-amber-600">⚠️ {tr(d.status?.cloud ? 'apt.cloudShort' : 'apt.offline')}</span>
-                  : d.controllable
+                  : (d.controllable || d.via_app)
                     ? (d.type === 'curtain'
                         ? (d.status?.on ? '🪟 ' + tr('apt.stateOpen') : '🪟 ' + tr('apt.stateClosed'))
                         : (d.status?.on ? '🟢 ' + tr('apt.stateOn') : '⚪️ ' + tr('apt.stateOff')))
@@ -1309,6 +1378,9 @@ function Apartment({ property }) {
                     ? (d.status?.on ? tr('apt.close') : tr('apt.open'))
                     : (d.status?.on ? tr('apt.off') : tr('apt.on'))}
               </button>
+            )}
+            {d.via_app && (
+              <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs whitespace-nowrap">{tr('sl.inApp')}</span>
             )}
           </div>
           {d.risk_key && (

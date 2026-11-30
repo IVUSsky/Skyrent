@@ -713,6 +713,132 @@ function LockCard({ device, API, properties, onDelete }) {
   )
 }
 
+// ── Споделяне със Smart Life ─────────────────────────────────────────────
+// Наемателите управляват уредите от своето Smart Life — безплатният план на
+// Tuya дава само 5 управляеми уреда за управление през Skyrent. Тук стои
+// списъкът какво да споделиш и какво да махнеш след изнасяне.
+function SharingPanel({ API, reloadKey }) {
+  const [data, setData] = useState(null)
+  const [accounts, setAccounts] = useState({})
+  const [msg, setMsg] = useState('')
+
+  const load = useCallback(() => {
+    apiFetch(`${API}/api/smart/sharing`).then(r => r.json()).then(setData).catch(() => {})
+  }, [API])
+  useEffect(() => { load() }, [load, reloadKey])
+
+  const mark = async (contractId, action) => {
+    setMsg('')
+    const r = await apiFetch(`${API}/api/smart/sharing/${contractId}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+    })
+    if (!r.ok) setMsg((await r.json().catch(() => ({}))).error || 'Не се получи')
+    load()
+  }
+
+  const saveAccount = async (contractId) => {
+    setMsg('')
+    const r = await apiFetch(`${API}/api/smart/sharing/${contractId}/account`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account: accounts[contractId] || '' }),
+    })
+    if (!r.ok) setMsg((await r.json().catch(() => ({}))).error || 'Не се получи')
+    load()
+  }
+
+  const setMode = async (mode) => {
+    await apiFetch(`${API}/api/smart/sharing/mode`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }),
+    })
+    load()
+  }
+
+  if (!data?.ok) return null
+  const viaApp = data.control_via === 'smartlife'
+  const share = data.tasks.filter(t => t.kind === 'share')
+  const unshare = data.tasks.filter(t => t.kind === 'unshare')
+
+  return (
+    <div className="bg-white border border-emerald-200 rounded-2xl p-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-bold text-gray-800">📱 Наемателите управляват от Smart Life</h3>
+          <p className="text-xs text-gray-500 mt-0.5 max-w-2xl">
+            Споделяш им уредите с отметка „Наемателят може да го управлява“. Порталът им показва консумацията и състоянието, а бутоните са в Smart Life.
+            Така няма ограничение в броя уреди и не се харчи лимитът на Tuya.
+          </p>
+        </div>
+        <select value={data.control_via} onChange={e => setMode(e.target.value)}
+          className="border rounded-lg px-2 py-1 text-sm">
+          <option value="smartlife">Управление: Smart Life</option>
+          <option value="app">Управление: през портала (Tuya API)</option>
+        </select>
+      </div>
+
+      {viaApp && (
+        <details className="text-xs text-gray-600 bg-gray-50 rounded-lg p-3">
+          <summary className="cursor-pointer font-semibold text-gray-700">Как се споделя</summary>
+          <ul className="list-disc pl-5 mt-2 space-y-1">
+            <li><b>Апартаментът е отделен „Home“:</b> Профил → Управление на дома → домът на апартамента → Добави член → имейлът/телефонът на наемателя. Получава всички уреди в този дом.</li>
+            <li><b>Иначе по уред:</b> отваряш уреда → молив/⋮ горе вдясно → Сподели уреда (Share Device) → имейлът/телефонът.</li>
+            <li>Наемателят трябва да има профил в Smart Life със същия имейл/телефон.</li>
+            <li>При изнасяне: махаш члена от дома или споделянето от същото място и натискаш „Махнах го“ тук.</li>
+          </ul>
+        </details>
+      )}
+
+      {msg && <div className="text-sm text-red-700">{msg}</div>}
+
+      {viaApp && share.length === 0 && unshare.length === 0 && (
+        <div className="text-sm text-gray-500">✅ Няма какво да се споделя или маха.</div>
+      )}
+
+      {viaApp && share.map(t => (
+        <div key={'s' + t.contract_id} className="border rounded-xl p-3 text-sm space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><b>Сподели</b> · {t.address} · {t.tenant_name || 'наемател'}</div>
+            <button onClick={() => mark(t.contract_id, 'shared')} disabled={!t.account}
+              title={t.account ? '' : 'Първо трябва акаунтът на наемателя в Smart Life'}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold disabled:opacity-40">
+              ✓ Споделих го
+            </button>
+          </div>
+          <div className="text-gray-700">
+            Smart Life на наемателя:{' '}
+            {t.account
+              ? <b>{t.account}</b>
+              : (
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <span className="text-amber-700">още не го е написал в портала</span>
+                  <input value={accounts[t.contract_id] ?? ''} placeholder={t.contact || 'имейл или телефон'}
+                    onChange={e => setAccounts(a => ({ ...a, [t.contract_id]: e.target.value }))}
+                    className="border rounded px-2 py-0.5 text-xs w-48" />
+                  <button onClick={() => saveAccount(t.contract_id)} className="text-blue-700 underline text-xs">запази</button>
+                </span>
+              )}
+          </div>
+          <ul className="text-xs text-gray-600 list-disc pl-5">
+            {t.devices.map(d => (
+              <li key={d.id}>{d.name}{d.risk && <span className="text-amber-700"> — ⚠️ {d.risk}</span>}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+
+      {unshare.map(t => (
+        <div key={'u' + t.contract_id} className="border border-amber-300 bg-amber-50 rounded-xl p-3 text-sm flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <b>Махни споделянето</b> · {t.address} · {t.tenant_name || 'бивш наемател'}
+            {t.account && <> · <span className="text-gray-600">{t.account}</span></>}
+            <div className="text-xs text-amber-800">Договорът е прекратен, а уредите още са споделени.</div>
+          </div>
+          <button onClick={() => mark(t.contract_id, 'unshared')}
+            className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold">✓ Махнах го</button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function Smart({ API }) {
   const [devices, setDevices]     = useState([])
   const [properties, setProperties] = useState([])
@@ -766,6 +892,8 @@ export default function Smart({ API }) {
           + Добави устройство
         </button>
       </div>
+
+      <SharingPanel API={API} reloadKey={devices} />
 
       {devices.length === 0 ? (
         <div className="bg-white border border-dashed border-gray-300 rounded-2xl p-12 text-center text-gray-400">
