@@ -459,7 +459,10 @@ function runTenantMigrations(db) {
    'tenant2_name TEXT', 'tenant2_egn TEXT', 'tenant2_address TEXT',
    'tenant2_phone TEXT', 'tenant2_email TEXT', 'tenant2_mol TEXT',
    'tenant2_doc TEXT', 'tenant2_doc_number TEXT', 'tenant2_doc_valid_until TEXT',
-   'tenant2_doc_date TEXT', 'tenant2_doc_country TEXT', 'tenant2_dob TEXT'
+   'tenant2_doc_date TEXT', 'tenant2_doc_country TEXT', 'tenant2_dob TEXT',
+   // Уредите се споделят с наемателя в приложението Smart Life (lib/smartlifeSharing.js):
+   // с кой акаунт, кога е споделено и кога е махнато след изнасяне.
+   'smartlife_account TEXT', 'smartlife_shared_at TEXT', 'smartlife_unshared_at TEXT'
   ].forEach(col => { try { db.exec(`ALTER TABLE contracts ADD COLUMN ${col}`); } catch(_) {} });
   // Архивираните договори са качени вече подписани — сканът им Е подписаният
   // екземпляр. Еднократно ги отбелязваме като такива (флаг в settings, иначе
