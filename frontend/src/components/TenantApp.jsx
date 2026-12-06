@@ -4,6 +4,7 @@ import UtilityHistoryChart from './UtilityHistoryChart'
 import NotificationBell from './NotificationBell'
 import { TicketDetail } from './Support'
 import { useTenantI18n, getTenantLocale } from '../tenantI18n'
+import { useSheet } from '../lib/useSheet'
 
 const API = import.meta.env.VITE_API_URL || ''
 
@@ -21,6 +22,54 @@ const TABS = [
   { id: 'profile',      label: 'Профил',     icon: '👤' },
 ]
 
+// Долната лента: четирите най-чести неща за наемател + „Още“ (останалите
+// раздели, езикът и изходът). 11 бутона в един ред бяха по ~35px и надписите
+// се застъпваха.
+const BAR_IDS = ['home', 'invoices', 'chat', 'support']
+
+function TenantMoreSheet({ open, onClose, tab, onSelect, tr, lang, langs, setLang, onLogout }) {
+  const close = useSheet(open, onClose)
+  if (!open) return null
+  const rest = TABS.filter(t => !BAR_IDS.includes(t.id))
+  return (
+    <div className="sky-m-sheet-wrap" role="dialog" aria-modal="true" aria-label={tr('tab.more', 'Още')}>
+      <div className="sky-m-backdrop" onClick={close} />
+      <div className="sky-m-sheet">
+        <div className="sky-m-handle" aria-hidden="true" />
+        <div className="sky-m-profile">
+          <div style={{ flex: 1, minWidth: 0 }} className="sky-m-profile-name">{tr('tab.more', 'Още')}</div>
+          <button onClick={close} className="sky-m-close" aria-label={tr('common.close', 'Затвори')}>✕</button>
+        </div>
+        <div className="sky-m-sheet-body">
+          <div className="sky-m-grid" style={{ paddingTop: 12 }}>
+            {rest.map(t => (
+              <button key={t.id} className="sky-m-tile" data-active={tab === t.id ? '1' : undefined}
+                onClick={() => { close(); onSelect(t.id) }}>
+                <span className="sky-m-tile-ico" aria-hidden="true" style={{ fontSize: 18, width: 24 }}>{t.icon}</span>
+                <span className="sky-m-tile-lbl">{tr('tab.' + t.id, t.label)}</span>
+              </button>
+            ))}
+          </div>
+          <section className="sky-m-group">
+            <h3 className="sky-m-group-h">{tr('common.language', 'Език')}</h3>
+            <div className="sky-m-chips" style={{ marginTop: 0 }}>
+              {langs.map(l => (
+                <button key={l.code} className="sky-m-chip" data-active={lang === l.code ? '1' : undefined}
+                  onClick={() => setLang(l.code)}>{l.label}</button>
+              ))}
+            </div>
+          </section>
+          <section className="sky-m-group sky-m-links">
+            <button className="sky-m-link sky-m-logout" onClick={() => { close(); onLogout() }}>
+              <span>{tr('common.logout')}</span>
+            </button>
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function TenantApp({ userName, onLogout, mustChangePassword }) {
   const { lang, t: tr, setLang, langs } = useTenantI18n()
   // Начален таб от адреса — бързите връзки в инсталираното приложение
@@ -37,8 +86,14 @@ export default function TenantApp({ userName, onLogout, mustChangePassword }) {
   const [installPrompt, setInstallPrompt] = useState(null)
   const [showInstallBanner, setShowInstallBanner] = useState(false)
   const [chatPrefill, setChatPrefill] = useState('')
+  const [moreOpen, setMoreOpen] = useState(false)
 
   const askInChat = (text) => { setChatPrefill(text); setTab('chat') }
+  // Смяна на раздел от долната лента → в началото на страницата
+  const selectTab = (id) => {
+    setTab(id)
+    try { window.scrollTo({ top: 0 }) } catch { window.scrollTo(0, 0) }
+  }
 
   // PWA install — capture beforeinstallprompt for Android/Chrome
   useEffect(() => {
@@ -161,7 +216,8 @@ export default function TenantApp({ userName, onLogout, mustChangePassword }) {
   const property = me?.properties?.find(p => p.id === activeContract?.property_id) || me?.properties?.[0]
 
   return (
-    <div className="min-h-screen pb-20 ten-root fin-surface" style={{ background: '#F4F1EA' }}>
+    <div className="min-h-screen ten-root fin-surface"
+      style={{ background: '#F4F1EA', paddingBottom: 'calc(84px + env(safe-area-inset-bottom))' }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..500&family=Hanken+Grotesk:wght@400;500;600&display=swap');
         .ten-root{font-family:'Hanken Grotesk',system-ui,sans-serif;
@@ -236,7 +292,7 @@ export default function TenantApp({ userName, onLogout, mustChangePassword }) {
           <div className="flex items-center gap-2">
             <select value={lang} onChange={e => setLang(e.target.value)}
               title="Език / Language / Язык / Мова"
-              className="text-xs font-semibold text-slate-300 bg-transparent hover:text-white px-2 py-1 rounded border border-white/20 focus:outline-none cursor-pointer">
+              className="text-sm font-semibold text-slate-300 bg-transparent hover:text-white px-2 min-h-[40px] rounded-lg border border-white/20 focus:outline-none cursor-pointer">
               {langs.map(l => <option key={l.code} value={l.code} style={{ color: '#0f172a' }}>{l.label}</option>)}
             </select>
             <NotificationBell
@@ -249,9 +305,7 @@ export default function TenantApp({ userName, onLogout, mustChangePassword }) {
                 else if (link === 'invoices')    setTab('invoices')
               }}
             />
-            <button onClick={onLogout} className="text-xs text-slate-300 hover:text-white px-2 py-1 rounded hover:bg-white/10">
-              {tr('common.logout')}
-            </button>
+            {/* „Изход“ е в листа „Още“ — 24px бутон до звънчето лесно се натиска по погрешка */}
           </div>
         </div>
       </header>
@@ -272,27 +326,46 @@ export default function TenantApp({ userName, onLogout, mustChangePassword }) {
                                             installPrompt={installPrompt} onInstall={triggerInstall} isIos={isIos} />}
       </main>
 
-      {/* Bottom nav */}
+      {/* Bottom nav — 4 раздела + „Още“; бутоните са поне 56px за пръст */}
       <nav className="fixed bottom-0 inset-x-0 border-t shadow-lg z-20"
-           style={{ background: '#FFFDF8', borderColor: '#E7E0D0' }}>
-        <div className="max-w-2xl mx-auto grid grid-cols-10">
-          {TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className="py-2 flex flex-col items-center text-xs"
-              style={{
-                color: tab === t.id ? '#B5872F' : '#8A9088',
-                fontWeight: tab === t.id ? 600 : 400,
-                borderTop: tab === t.id ? '2px solid #B5872F' : '2px solid transparent',
-              }}
-            >
-              <span className="text-lg leading-none">{t.icon}</span>
-              <span className="mt-1">{tr('tab.' + t.id, t.label)}</span>
-            </button>
-          ))}
+           style={{ background: '#FFFDF8', borderColor: '#E7E0D0', paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        <div className="max-w-2xl mx-auto grid grid-cols-5">
+          {[...TABS.filter(t => BAR_IDS.includes(t.id)), { id: '__more', label: 'Още', icon: '☰' }].map(t => {
+            const isMore = t.id === '__more'
+            const active = isMore ? (moreOpen || !BAR_IDS.includes(tab)) : (!moreOpen && tab === t.id)
+            return (
+              <button
+                key={t.id}
+                onClick={() => isMore ? setMoreOpen(true) : selectTab(t.id)}
+                aria-current={active && !isMore ? 'page' : undefined}
+                className="flex flex-col items-center justify-center gap-1 min-h-[56px] px-0.5"
+                style={{
+                  color: active ? '#B5872F' : '#6E746A',
+                  fontWeight: active ? 600 : 400,
+                  borderTop: active ? '2px solid #B5872F' : '2px solid transparent',
+                  WebkitTapHighlightColor: 'transparent',
+                }}
+              >
+                <span className="text-xl leading-none" aria-hidden="true">{t.icon}</span>
+                <span className="text-[11px] leading-tight max-w-full truncate">
+                  {isMore ? tr('tab.more', 'Още') : tr('tab.' + t.id, t.label)}
+                </span>
+              </button>
+            )
+          })}
         </div>
       </nav>
+      <TenantMoreSheet
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        tab={tab}
+        onSelect={selectTab}
+        tr={tr}
+        lang={lang}
+        langs={langs}
+        setLang={setLang}
+        onLogout={onLogout}
+      />
     </div>
   )
 }

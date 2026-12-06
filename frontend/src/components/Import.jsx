@@ -1460,7 +1460,7 @@ export default function Import({ API }) {
     <div>
       <div className="flex items-center gap-4 mb-5 flex-wrap">
         <h2 className="text-2xl font-bold text-gray-800">Банка</h2>
-        <div className="flex gap-1 bg-white border border-gray-200 rounded-xl p-1 shadow-sm">
+        <div className="flex flex-wrap gap-1 bg-white border border-gray-200 rounded-xl p-1 shadow-sm">
           {tabs.map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors relative ${

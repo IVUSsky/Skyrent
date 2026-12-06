@@ -313,7 +313,7 @@ export default function PersonalBudget() {
               🔬 Анализ разходи
             </button>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button onClick={openAccountsModal}
                     title="Маркирай сметка като лична или бизнес — ретроактивно за всички вече импортирани tx-те"
                     className="px-3 py-1.5 bg-pink-100 hover:bg-pink-200 text-pink-800 border border-pink-300 rounded text-sm font-medium">
@@ -612,7 +612,7 @@ export default function PersonalBudget() {
 
       {/* 🏠 Ипотеки / Кредити — мапинг с tx-те */}
       {loansSummary?.loans?.length > 0 && (
-        <div className="bg-white rounded-xl border border-amber-200 shadow-sm p-4">
+        <div className="bg-white rounded-xl border border-amber-200 shadow-sm p-4 overflow-x-auto">
           <div className="flex justify-between items-start mb-3">
             <h3 className="text-sm font-bold text-gray-800">🏠 Ипотеки / Кредити</h3>
             <div className="text-xs text-gray-500">

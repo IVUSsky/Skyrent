@@ -451,6 +451,28 @@ html[data-theme="skyrent"] .sky-content > main { max-width: none; padding: 24px 
 .rp-part { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
 .rp-free { background: color-mix(in srgb, var(--page-fg) 8%, transparent); color: var(--muted); }
 
+/* „Кой е платил“ на телефон: редовете стават карти — адрес и наем горе,
+   наемател и статус долу; нищо не се отрязва вдясно. */
+@media (max-width: 640px) {
+  .rp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .rp-kpi { padding: 14px 14px 13px; }
+  .rp-value { font-size: 22px; margin-top: 8px; }
+  .rp-card-head { padding: 14px 16px 10px; }
+  .rp-table thead { display: none; }
+  .rp-table, .rp-table tbody { display: block; }
+  .rp-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: 3px 12px; padding: 11px 16px; border-bottom: 1px solid var(--surface-border);
+  }
+  .rp-table tbody tr:last-child { border-bottom: 0; }
+  /* !important — .fin-surface tbody td налага 11px отстъп с !important */
+  .rp-table td { padding: 0 !important; border: 0 !important; font-size: 13px; }
+  .rp-table td.rp-addr   { grid-column: 1; grid-row: 1; font-size: 14px; overflow-wrap: anywhere; }
+  .rp-table td.rp-num    { grid-column: 2; grid-row: 1; font-size: 14px; }
+  .rp-table td.rp-tenant { grid-column: 1; grid-row: 2; overflow-wrap: anywhere; }
+  .rp-table td.rp-st     { grid-column: 2; grid-row: 2; }
+}
+
 /* Панелът „изисква действие" е единственият ink блок в съдържанието */
 .rp-action {
   background: var(--shell-bg); border-radius: 14px; padding: 19px 20px;
@@ -519,3 +541,141 @@ html[data-theme="skyrent"] .sky-content > main { max-width: none; padding: 24px 
 .tx-exact b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--page-fg); }
 .tx-due { font-size: 11.5px; color: var(--muted); margin-bottom: 12px; }
 .tx-due b { color: var(--page-fg); font-variant-numeric: tabular-nums; }
+/* ── Телефонен шел (components/MobileNav.jsx) ────────────────────────────────
+   Рендира се само под 900px, под всяка тема (виж ShellChrome в App.jsx), затова
+   всички цветове са от темовите променливи. Бутоните са поне 44px — за пръст. */
+.sky-m-shell main {
+  padding: 14px 12px calc(88px + env(safe-area-inset-bottom)) !important;
+}
+.sky-m-top {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; gap: 10px;
+  min-height: 52px; padding: env(safe-area-inset-top) 10px 0 14px;
+  background: var(--shell-bg); color: var(--shell-fg-strong);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--shell-fg) 18%, transparent);
+}
+.sky-m-mark { display: inline-flex; align-items: center; flex-shrink: 0; padding: 4px 0; }
+.sky-m-title {
+  flex: 1; min-width: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-theme="skyrent"] .sky-m-title { font-family: var(--font-display); font-weight: 400; font-size: 19px; }
+.sky-m-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.sky-m-actions > * { min-height: 44px; display: inline-flex; align-items: center; }
+.sky-m-actions button { min-width: 40px; justify-content: center; }
+.sky-m-avatar {
+  width: 34px; height: 34px; min-height: 34px !important; border-radius: 50%; border: 0; cursor: pointer;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--shell-fg-strong);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; margin-left: 4px;
+}
+
+.sky-m-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  background: var(--shell-bg);
+  box-shadow: 0 -1px 0 color-mix(in srgb, var(--shell-fg) 18%, transparent), 0 -8px 24px -12px rgba(0,0,0,.35);
+}
+.sky-m-bar-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-height: 52px; padding: 2px 0; border: 0; background: none; cursor: pointer;
+  color: var(--shell-fg); font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+}
+.sky-m-bar-ico {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 54px; height: 30px; border-radius: 15px; transition: background .15s ease;
+}
+.sky-m-bar-lbl {
+  font-size: 11px; line-height: 1.1; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sky-m-bar-btn[data-active] { color: var(--shell-fg-strong); }
+.sky-m-bar-btn[data-active] .sky-m-bar-ico {
+  background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--accent);
+}
+.sky-m-bar-btn[data-active] .sky-m-bar-lbl { font-weight: 600; }
+.sky-m-glyph { font-size: 17px; line-height: 1; }
+.sky-m-dot {
+  position: absolute; top: 3px; right: 12px; width: 8px; height: 8px; border-radius: 50%;
+  background: #EF4444; box-shadow: 0 0 0 2px var(--shell-bg);
+}
+
+/* Листът „Още“ */
+.sky-m-sheet-wrap { position: fixed; inset: 0; z-index: 60; }
+.sky-m-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.45); animation: skyMFade .18s ease; }
+.sky-m-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 88vh; max-height: 88dvh;
+  display: flex; flex-direction: column;
+  background: var(--surface); color: var(--page-fg);
+  border-radius: 18px 18px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.3);
+  animation: skyMUp .22s cubic-bezier(.2,.8,.2,1);
+}
+@keyframes skyMUp { from { transform: translateY(24px); opacity: .6 } to { transform: none; opacity: 1 } }
+@keyframes skyMFade { from { opacity: 0 } to { opacity: 1 } }
+@media (prefers-reduced-motion: reduce) { .sky-m-sheet, .sky-m-backdrop { animation: none; } }
+.sky-m-handle {
+  width: 40px; height: 4px; border-radius: 2px; margin: 8px auto 2px;
+  background: color-mix(in srgb, var(--page-fg) 20%, transparent);
+}
+.sky-m-profile {
+  display: flex; align-items: center; gap: 12px; padding: 8px 16px 12px;
+  border-bottom: 1px solid var(--surface-border);
+}
+.sky-m-avatar-lg { width: 40px; height: 40px; min-height: 40px !important; margin: 0; font-size: 14px; color: var(--page-fg); }
+.sky-m-profile-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sky-m-profile-meta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sky-m-close {
+  width: 44px; height: 44px; border: 0; border-radius: 50%; cursor: pointer; flex-shrink: 0;
+  background: color-mix(in srgb, var(--page-fg) 6%, transparent); color: var(--muted); font-size: 16px;
+}
+.sky-m-sheet-body {
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: 6px 16px calc(20px + env(safe-area-inset-bottom));
+}
+.sky-m-group { padding-top: 14px; }
+.sky-m-group-h {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--muted); margin: 0 0 8px 2px;
+}
+.sky-m-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sky-m-tile {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px;
+  border-radius: 12px; border: 1px solid var(--surface-border); cursor: pointer; text-align: left;
+  background: color-mix(in srgb, var(--page-fg) 3%, var(--surface)); color: var(--page-fg);
+  font-family: var(--font-sans); font-size: 14px;
+}
+.sky-m-tile[data-active] {
+  border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-weight: 600;
+}
+.sky-m-tile-ico { width: 18px; text-align: center; color: var(--accent); font-size: 14px; flex-shrink: 0; }
+.sky-m-tile-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sky-m-seg {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 12px;
+  background: color-mix(in srgb, var(--page-fg) 6%, transparent);
+}
+.sky-m-seg button {
+  min-height: 40px; border: 0; border-radius: 9px; background: none; cursor: pointer;
+  font-family: var(--font-sans); font-size: 14px; color: var(--muted);
+}
+.sky-m-seg button[data-active] { background: var(--surface); color: var(--page-fg); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.sky-m-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.sky-m-chip {
+  min-height: 36px; padding: 0 12px; border-radius: 18px; cursor: pointer;
+  border: 1px solid var(--surface-border); background: none; color: var(--page-fg);
+  font-family: var(--font-sans); font-size: 13px;
+}
+.sky-m-chip[data-active] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
+.sky-m-links { display: flex; flex-direction: column; }
+.sky-m-link {
+  display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 4px;
+  border: 0; border-bottom: 1px solid var(--surface-border); background: none; cursor: pointer;
+  font-family: var(--font-sans); font-size: 15px; color: var(--page-fg); text-decoration: none; text-align: left;
+}
+.sky-m-link:last-child { border-bottom: 0; }
+.sky-m-logout { color: var(--neg); }
+.sky-m-count {
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: #EF4444; color: #fff;
+  font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+}

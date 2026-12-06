@@ -1180,10 +1180,10 @@ export default function Expenses({ API }) {
 
   return (
     <div className="fin-surface">
-      <div className="flex items-center justify-between mb-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h2 className="text-2xl font-bold text-gray-800">💸 Разходи</h2>
         {/* Sub-tabs */}
-        <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
+        <div className="flex flex-wrap gap-1 bg-gray-100 rounded-lg p-1">
           {[['invoices','📄 Фактури'],['counterparties','🏢 Контрагенти'],['analysis','📊 Анализ']].map(([id,lbl]) => (
             <button key={id} onClick={() => setSubTab(id)}
               className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${subTab===id ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}>

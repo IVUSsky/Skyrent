@@ -254,8 +254,8 @@ export default function Settings({ API }) {
               })
             }
             return (
-              <div key={u.id} className="flex items-center gap-3 bg-gray-50 rounded-lg px-3 py-2">
-                <div className="flex-1">
+              <div key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 bg-gray-50 rounded-lg px-3 py-2">
+                <div className="flex-1 min-w-[10rem] break-words">
                   <span className="font-medium text-sm text-gray-800">{u.name || u.username}</span>
                   <span className="text-xs text-gray-500 ml-2">@{u.username}</span>
                   {u.email && <span className="text-xs text-gray-400 ml-2">{u.email}</span>}
