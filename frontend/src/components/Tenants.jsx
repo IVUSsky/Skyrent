@@ -585,7 +585,190 @@ export default function Tenants({ API }) {
   )
 }
 
-function TenantTable({
+// Сумата от колона „Платено“ — обща за таблицата и телефонните карти
+function PaidAmount({ prop }) {
+  if (!prop.is_paid) return <span className="text-gray-300">—</span>
+  return (
+    <div className="flex flex-col items-end">
+      {prop.prepaid && !(prop.paid_amount > 0)
+        ? <span className="text-emerald-700 font-bold">⏩ предплатено</span>
+        : <span className="text-green-700 font-bold">{(prop.paid_amount || 0).toLocaleString('bg-BG')} €</span>}
+      {prop.tx_count >= 2 && (
+        <span
+          className="mt-0.5 text-[10px] text-amber-700 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-full cursor-help"
+          title={
+            (prop.bank_txs || [])
+              .map(t => `${t.дата}: ${Number(t.сума).toLocaleString('bg-BG',{minimumFractionDigits:2})} €  (${t.контрагент})`)
+              .join('\n')
+          }>
+          ⚠ {prop.tx_count} плащания
+        </span>
+      )}
+    </div>
+  )
+}
+
+// Статусът / начинът на плащане — дума + цвят (обща за таблицата и картите)
+function PaymentBadge({ prop }) {
+  return prop.manual_payment
+    ? <span className="inline-block bg-purple-50 text-purple-700 border border-purple-200 text-xs px-2 py-0.5 rounded-full">
+        {prop.manual_payment.payment_type === 'брой' ? '💵 В брой' : '🏦 Друга сметка'}
+      </span>
+    : prop.invoice_payment && !(prop.tx_count > 0)
+      ? <span className="inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs px-2 py-0.5 rounded-full" title={`Платена фактура · ${prop.invoice_payment.paid_at || ''}`}>
+          {prop.invoice_payment.payment_method === 'stripe' ? '💳 Карта (портал)' : prop.invoice_payment.payment_method === 'cash' ? '💵 Фактура · в брой' : '🧾 Фактура · платена'}
+        </span>
+    : prop.prepaid
+      ? <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs px-2 py-0.5 rounded-full">⏩ Предплатено</span>
+    : prop.is_paid
+      ? <span className="inline-block bg-blue-50 text-blue-700 border border-blue-200 text-xs px-2 py-0.5 rounded-full">🏛️ Банков импорт</span>
+      : prop.is_overdue === false
+        ? <span className="inline-block bg-amber-50 text-amber-700 border border-amber-200 text-xs px-2 py-0.5 rounded-full" title={`Плаща до ${prop.due_day || 5}-то число`}>⏳ до {prop.due_day || 5}-то</span>
+        : <span className="inline-block bg-red-50 text-red-700 border border-red-200 text-xs px-2 py-0.5 rounded-full">❌ Не е платил</span>
+}
+
+// Телефонен изглед (под 900px): карта на наемател със сумата отгоре и бутони
+// за пръст (поне 44px) — „Платил“, обаждане, SMS, имейл напомняне, контакти.
+// Същите действия и форми като в таблицата; таблицата на десктоп не се пипа.
+function TenantCards({
+  rows,
+  onEdit, onReminder, onSms,
+  editingContact, contactForm, setContactForm, onSaveContact, onCancelContact, savingContact,
+  markingPaid, markForm, setMarkForm, onOpenMarkPaid, onSaveMarkPaid, onCancelMarkPaid, savingMark,
+  onUnmark,
+}) {
+  const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-sm font-medium border whitespace-nowrap'
+  const input = 'w-full min-h-[44px] border rounded-lg px-3 text-base focus:outline-none focus:ring-2'
+  return (
+    <div className="space-y-2 min-[900px]:hidden">
+      {rows.map(prop => {
+        const phone = String(prop['телефон'] || '').trim()
+        // Само първият номер, ако са записани няколко („0888…, 0899…“)
+        const tel = (phone.split(/[,;/]|\sили\s/)[0] || '').replace(/[^\d+]/g, '')
+        return (
+          <div key={prop.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-3.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-semibold text-gray-800 leading-snug break-words">{prop['адрес']}</div>
+                <div className="text-sm text-gray-500 mt-0.5 break-words">
+                  {[prop['наемател'], prop['район']].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="font-semibold text-blue-700 whitespace-nowrap tabular-nums">
+                  {(prop['наем'] || 0).toLocaleString('bg-BG')} €
+                </div>
+                <div className="text-[11px] text-gray-400">очакван</div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 mt-2.5">
+              <PaymentBadge prop={prop} />
+              {prop.is_paid && <div className="text-sm"><PaidAmount prop={prop} /></div>}
+            </div>
+
+            {editingContact === prop.id ? (
+              <div className="mt-3 space-y-2">
+                <input type="email" multiple inputMode="email"
+                  title="Един или няколко адреса, разделени със запетая"
+                  value={contactForm.email}
+                  onChange={e => setContactForm(f => ({ ...f, email: e.target.value }))}
+                  placeholder="email@example.com"
+                  className={`${input} border-blue-300 focus:ring-blue-500`} />
+                <input type="tel" inputMode="tel"
+                  value={contactForm.телефон}
+                  onChange={e => setContactForm(f => ({ ...f, телефон: e.target.value }))}
+                  placeholder="+359..."
+                  className={`${input} border-blue-300 focus:ring-blue-500`} />
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => onSaveContact(prop.id)} disabled={savingContact}
+                    className={`${btn} bg-blue-600 border-blue-600 text-white disabled:opacity-50`}>
+                    {savingContact ? '...' : 'Запази'}
+                  </button>
+                  <button onClick={onCancelContact} className={`${btn} bg-gray-50 border-gray-200 text-gray-700`}>Отказ</button>
+                </div>
+              </div>
+            ) : markingPaid === prop.id ? (
+              <div className="mt-3 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" inputMode="decimal" min="0" step="0.01"
+                    value={markForm.amount}
+                    onChange={e => setMarkForm(f => ({ ...f, amount: e.target.value }))}
+                    placeholder="Сума €"
+                    className={`${input} border-green-300 focus:ring-green-500`} />
+                  <select value={markForm.payment_type}
+                    onChange={e => setMarkForm(f => ({ ...f, payment_type: e.target.value }))}
+                    className={`${input} border-green-300 focus:ring-green-500 bg-white`}>
+                    <option value="брой">💵 В брой</option>
+                    <option value="друга_сметка">🏦 Друга сметка</option>
+                  </select>
+                </div>
+                <input type="text"
+                  value={markForm.notes}
+                  onChange={e => setMarkForm(f => ({ ...f, notes: e.target.value }))}
+                  placeholder="Бележка (по желание)"
+                  className={`${input} border-green-300 focus:ring-green-500`} />
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => onSaveMarkPaid(prop.id)} disabled={savingMark}
+                    className={`${btn} bg-green-600 border-green-600 text-white disabled:opacity-50`}>
+                    {savingMark ? '...' : '✅ Запази'}
+                  </button>
+                  <button onClick={onCancelMarkPaid} className={`${btn} bg-gray-50 border-gray-200 text-gray-700`}>Отказ</button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-100">
+                {!prop.is_paid && (
+                  <button onClick={() => onOpenMarkPaid(prop)}
+                    className={`${btn} flex-1 bg-green-50 border-green-300 text-green-700`}>
+                    ✅ Платил
+                  </button>
+                )}
+                {prop.manual_payment && (
+                  <button onClick={() => onUnmark(prop.id)} title="Премахни ръчното маркиране"
+                    className={`${btn} bg-gray-50 border-gray-300 text-gray-600`}>
+                    ↩️ Отмени
+                  </button>
+                )}
+                {tel && (
+                  <a href={`tel:${tel}`} title={`Обади се на ${phone}`} aria-label="Обади се"
+                    className={`${btn} bg-white border-gray-200 text-gray-700 no-underline`}>
+                    📞
+                  </a>
+                )}
+                {!prop.is_paid && tel && (
+                  <button onClick={() => onSms(prop)} title="SMS напомняне (отваря съобщенията)" aria-label="SMS напомняне"
+                    className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>
+                    💬
+                  </button>
+                )}
+                {prop.is_overdue && prop.email && (
+                  <button onClick={() => onReminder(prop)} title="Прегледай и изпрати напомняне" aria-label="Имейл напомняне"
+                    className={`${btn} bg-orange-50 border-orange-200 text-orange-700`}>
+                    📧
+                  </button>
+                )}
+                <button onClick={() => onEdit(prop)} title="Редактирай контакти" aria-label="Редактирай контакти"
+                  className={`${btn} bg-white border-gray-200 text-gray-500`}>
+                  ✏️
+                </button>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function TenantTable(props) {
+  return (<>
+    <div className="max-[899px]:hidden"><TenantTableDesktop {...props} /></div>
+    <TenantCards {...props} />
+  </>)
+}
+
+function TenantTableDesktop({
   rows,
   onEdit, onReminder, onSms,
   editingContact, contactForm, setContactForm, onSaveContact, onCancelContact, savingContact,
@@ -624,44 +807,12 @@ function TenantTable({
 
                 {/* Платено */}
                 <td className="px-3 py-3 text-right font-medium whitespace-nowrap">
-                  {prop.is_paid ? (
-                    <div className="flex flex-col items-end">
-                      {prop.prepaid && !(prop.paid_amount > 0)
-                        ? <span className="text-emerald-700 font-bold">⏩ предплатено</span>
-                        : <span className="text-green-700 font-bold">{(prop.paid_amount || 0).toLocaleString('bg-BG')} €</span>}
-                      {prop.tx_count >= 2 && (
-                        <span
-                          className="mt-0.5 text-[10px] text-amber-700 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded-full cursor-help"
-                          title={
-                            (prop.bank_txs || [])
-                              .map(t => `${t.дата}: ${Number(t.сума).toLocaleString('bg-BG',{minimumFractionDigits:2})} €  (${t.контрагент})`)
-                              .join('\n')
-                          }>
-                          ⚠ {prop.tx_count} плащания
-                        </span>
-                      )}
-                    </div>
-                  ) : <span className="text-gray-300">—</span>}
+                  <PaidAmount prop={prop} />
                 </td>
 
                 {/* Начин на плащане */}
                 <td className="px-3 py-3 whitespace-nowrap">
-                  {prop.manual_payment
-                    ? <span className="inline-block bg-purple-50 text-purple-700 border border-purple-200 text-xs px-2 py-0.5 rounded-full">
-                        {prop.manual_payment.payment_type === 'брой' ? '💵 В брой' : '🏦 Друга сметка'}
-                      </span>
-                    : prop.invoice_payment && !(prop.tx_count > 0)
-                      ? <span className="inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs px-2 py-0.5 rounded-full" title={`Платена фактура · ${prop.invoice_payment.paid_at || ''}`}>
-                          {prop.invoice_payment.payment_method === 'stripe' ? '💳 Карта (портал)' : prop.invoice_payment.payment_method === 'cash' ? '💵 Фактура · в брой' : '🧾 Фактура · платена'}
-                        </span>
-                    : prop.prepaid
-                      ? <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs px-2 py-0.5 rounded-full">⏩ Предплатено</span>
-                    : prop.is_paid
-                      ? <span className="inline-block bg-blue-50 text-blue-700 border border-blue-200 text-xs px-2 py-0.5 rounded-full">🏛️ Банков импорт</span>
-                      : prop.is_overdue === false
-                        ? <span className="inline-block bg-amber-50 text-amber-700 border border-amber-200 text-xs px-2 py-0.5 rounded-full" title={`Плаща до ${prop.due_day || 5}-то число`}>⏳ до {prop.due_day || 5}-то</span>
-                        : <span className="inline-block bg-red-50 text-red-700 border border-red-200 text-xs px-2 py-0.5 rounded-full">❌ Не е платил</span>
-                  }
+                  <PaymentBadge prop={prop} />
                 </td>
 
                 {/* Email / Тел. */}

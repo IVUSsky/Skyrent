@@ -130,7 +130,7 @@ export default function RentPulse({ API, onNavigate }) {
                       <td className="rp-addr">{p['адрес']}</td>
                       <td className="rp-tenant">{hasTenant(p) ? p['наемател'] : '— свободен'}</td>
                       <td className="ta-r rp-num">{Number(p['наем']) ? fmt(p['наем'], 2) : '—'}</td>
-                      <td className="ta-r"><span className={`rp-pill rp-${st.kind}`}>{st.label}</span></td>
+                      <td className="ta-r rp-st"><span className={`rp-pill rp-${st.kind}`}>{st.label}</span></td>
                     </tr>
                   )
                 })}

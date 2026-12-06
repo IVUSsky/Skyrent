@@ -1153,7 +1153,7 @@ export default function Contracts({ API }) {
           </div>
           <h2 className="iv-mast-title">Договори</h2>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {[['list','📁 Архив'],['new','+ Нов договор'],['upload','📎 Качи съществуващ'],['templates','📝 Шаблони']].map(([t,l]) => (
             <button key={t} onClick={() => setTab(t)}
               className={`px-4 py-2 text-sm font-medium rounded-lg ${tab===t ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'}`}>

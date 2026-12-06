@@ -381,7 +381,7 @@ export default function Portfolio({ API, role }) {
           </div>
           <h2 className="iv-mast-title">Портфолио</h2>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={() => { setAddingNew(true); setNewForm(EMPTY_FORM) }}
           className="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors"

@@ -12,6 +12,7 @@ import SetupWizard from './components/SetupWizard'
 import { ThemeProvider, useTheme } from './components/ThemeProvider'
 import ThemePicker from './components/ThemePicker'
 import Sidebar from './components/Sidebar'
+import { MobileTopBar, MobileTabBar, MobileMoreSheet } from './components/MobileNav'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ALL_TABS, ORG1_ONLY_TABS, SIMPLE_TIERS, planAllowsTier, planAllowsCapability } from './menuTabs'
 import { apiFetch } from './api'
@@ -62,12 +63,13 @@ const TabFallback = () => (
   </div>
 )
 
-// Двата шела. Под темата `skyrent` (и само от 900px нагоре) менюто слиза
-// отляво като групиран сайдбар; всяка друга тема — и всеки тесен екран —
+// Шеловете. Под темата `skyrent` (и само от 900px нагоре) менюто слиза
+// отляво като групиран сайдбар; всяка друга тема от 900px нагоре
 // запазва историческия хоризонтален хедър непроменен. Превключва се от
 // ThemePicker-а, така че цялата нова визия е opt-in и обратима с един клик.
-// Мобилният изглед (долен таб-бар) е отделна стъпка от визуалната система.
-function ShellChrome({ sidebar, header, topbar, children }) {
+// Под 900px (телефон, таблет в портрет) — под ВСЯКА тема — телефонният шел:
+// тънка лента горе + долна лента с разделите + лист „Още“ (components/MobileNav).
+function ShellChrome({ sidebar, header, topbar, mobileTop, mobileNav, children }) {
   const { effective } = useTheme()
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 900px)').matches)
 
@@ -77,6 +79,16 @@ function ShellChrome({ sidebar, header, topbar, children }) {
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
+
+  if (!wide && mobileTop) {
+    return (
+      <div className="sky-m-shell min-h-screen" style={{ background: 'var(--page-bg)' }}>
+        {mobileTop}
+        {children}
+        {mobileNav}
+      </div>
+    )
+  }
 
   if (effective === 'skyrent' && wide) {
     return (
@@ -181,8 +193,20 @@ function AnnouncementBar({ API }) {
   )
 }
 
+// Последният отворен раздел — приложението (особено от телефона) се отваря
+// там, където си бил, а не винаги на „Фактури“.
+const LAST_TAB_KEY = 'skyrent_last_tab'
+function getInitialTab() {
+  try { return localStorage.getItem(LAST_TAB_KEY) || 'invoices' } catch { return 'invoices' }
+}
+
 export default function App() {
-  const [activeTab, setActiveTab]       = useState('invoices')
+  const [activeTab, setActiveTabRaw]    = useState(getInitialTab)
+  const setActiveTab = (tab) => {
+    setActiveTabRaw(tab)
+    try { if (tab) localStorage.setItem(LAST_TAB_KEY, tab) } catch { /* private mode */ }
+  }
+  const [moreOpen, setMoreOpen]         = useState(false) // телефон: листът „Още“
   const [authenticated, setAuthenticated] = useState(!!localStorage.getItem('skyrent_token'))
   const [showLogin, setShowLogin]         = useState(false)
   const [sessionExpired, setSessionExpired] = useState(false) // банер „Сесията изтече“ във входа
@@ -389,10 +413,69 @@ export default function App() {
     else if (link === 'invoices') setActiveTab('invoices')
   }
 
+  // Телефон: смяна на раздел от долната лента/„Още“ → нагоре в началото.
+  // Повторно натискане на текущия раздел също връща най-горе.
+  const mobileSelect = (id) => {
+    setActiveTab(id)
+    try { window.scrollTo({ top: 0, behavior: id === validTab ? 'smooth' : 'auto' }) } catch { window.scrollTo(0, 0) }
+  }
+  const activeTabObj = tabs.find(t => t.id === validTab)
+  const learningButton = learningCount > 0 && (
+    <button
+      onClick={() => setShowLearning(true)}
+      title="Учене от разговори (предложения от AI асистента)"
+      className="relative px-2 py-1 rounded text-base"
+      style={{ color: 'var(--shell-fg)' }}
+    >
+      🎓
+      <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[16px] h-[16px] px-1 flex items-center justify-center">
+        {learningCount}
+      </span>
+    </button>
+  )
+
   return (
     <ThemeProvider activeTab={validTab}>
     {orgId !== 1 && <SetupWizard API={API} onDone={(et) => setEntityInfo(i => ({ ...i, individual: et === 'individual' }))} />}
     <ShellChrome
+      mobileTop={
+        <MobileTopBar
+          title={activeTabObj ? sidebarLabel(activeTabObj) : ''}
+          userName={userName}
+          onOpenMore={() => setMoreOpen(true)}
+          right={<>
+            {learningButton}
+            {role === 'broker' && <span className="text-[10px] bg-blue-800 text-blue-200 px-2 py-0.5 rounded-full">Брокер</span>}
+            <NotificationBell API={API} basePath="/api/notifications" darkHeader onNavigate={notifyNavigate} />
+          </>}
+        />
+      }
+      mobileNav={<>
+        <MobileTabBar
+          tabs={tabs}
+          activeTab={validTab}
+          onSelect={mobileSelect}
+          onOpenMore={() => setMoreOpen(true)}
+          moreOpen={moreOpen}
+          labelFor={sidebarLabel}
+          moreBadge={learningCount}
+        />
+        <MobileMoreSheet
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          tabs={tabs}
+          activeTab={validTab}
+          onSelect={mobileSelect}
+          labelFor={sidebarLabel}
+          userName={userName}
+          orgLine={[orgId === 1 ? 'Sky Capital' : (brand?.name || null), PLAN_LABELS[orgPlan] || null].filter(Boolean).join(' · ')}
+          uiMode={uiMode}
+          onToggleUiMode={toggleUiMode}
+          learningCount={learningCount}
+          onOpenLearning={() => setShowLearning(true)}
+          onLogout={handleLogout}
+        />
+      </>}
       sidebar={
         <Sidebar
           tabs={tabs}

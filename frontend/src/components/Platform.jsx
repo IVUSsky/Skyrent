@@ -105,7 +105,7 @@ export default function Platform({ API = '' }) {
         <div className="kpi-card !p-3"><div className="kpi-label">🎯 Leads</div><div className="kpi-value !text-2xl">{stats.leads_total}</div></div>
       </div>
 
-      <div className="flex gap-2 mb-5">
+      <div className="flex flex-wrap gap-2 mb-5">
         {[['clients', '👥 Клиенти'], ['users', '👤 Потребители'], ['offers', '📣 Оферти'], ['leads', '🎯 Leads']].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)}
             className={`px-3 py-1.5 rounded-lg text-sm font-medium ${tab === k ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>{l}</button>

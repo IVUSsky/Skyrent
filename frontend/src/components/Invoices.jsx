@@ -39,6 +39,7 @@ export default function Invoices({ API, role }) {
   const [useMonthFilter, setUseMonthFilter] = useState(true)
   const [sort, setSort]       = useState('issued_at')
   const [sortDir, setSortDir] = useState('desc')
+  const [cardMore, setCardMore] = useState(null) // телефон: картата с отворени „⋯“ действия
 
   // Data
   const [invoices, setInvoices]       = useState([])
@@ -692,8 +693,111 @@ export default function Invoices({ API, role }) {
           <div className="text-4xl mb-2">🧾</div>
           <div>Няма фактури по зададените критерии.</div>
         </div>
-      ) : (
-        <div className="bg-white rounded-xl shadow overflow-hidden">
+      ) : (<>
+        {/* Телефон (под 900px): карти — сумата и статусът отгоре, „Платена“ и
+            „В брой“ под палеца; редките действия са зад „⋯“, а изпращането по
+            имейл пита преди да тръгне (случайно докосване при скрол). */}
+        <div className="space-y-2 min-[900px]:hidden">
+          {shownInvoices.map(inv => {
+            const prop = properties.find(p => p.id === inv.property_id)
+            const isCN = inv.type === 'credit_note'
+            const canPay = !isCN && !inv.paid_at && role !== 'broker'
+            const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-sm font-medium border whitespace-nowrap disabled:opacity-50'
+            const more = cardMore === inv.id
+            return (
+              <div key={inv.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-xs font-bold text-blue-700">{inv.invoice_number}</span>
+                      {isCN
+                        ? <span className="bg-purple-100 text-purple-700 text-[11px] font-semibold px-2 py-0.5 rounded-full">КИ</span>
+                        : <span className="bg-blue-100 text-blue-700 text-[11px] font-semibold px-2 py-0.5 rounded-full">Фактура</span>}
+                      {inv.product === 'интернет' && <span className="bg-teal-100 text-teal-700 text-[11px] font-semibold px-2 py-0.5 rounded-full">🌐 Интернет</span>}
+                      {inv.product === 'депозит' && <span className="bg-amber-100 text-amber-700 text-[11px] font-semibold px-2 py-0.5 rounded-full">🔐 Депозит</span>}
+                    </div>
+                    <div className="font-semibold text-gray-800 mt-1 break-words">{inv.recipient_name || inv.tenant_name}</div>
+                    <div className="text-sm text-gray-500 break-words">
+                      {prop?.['адрес'] || `#${inv.property_id}`} · {monthLabel(inv.month)}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className={`font-bold whitespace-nowrap tabular-nums ${isCN ? 'text-purple-700' : 'text-gray-900'}`}>
+                      {isCN ? '-' : ''}{fmtMoney(inv.total)} €
+                    </div>
+                    <div className="text-[11px] text-gray-400">{fmtDate(inv.issued_at)}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 mt-2 text-xs">
+                  {isCN ? <span className="text-gray-400">кредитно известие</span>
+                    : inv.paid_at
+                      ? <span className="text-green-700">✓ платена {fmtDate(inv.paid_at)} · {inv.bank_tx_id ? 'банков превод' : inv.manual_payment_id ? (inv.payment_method === 'cash' ? 'в брой (Наематели)' : 'Наематели') : (PAY_LABEL[inv.payment_method] || inv.payment_method || '')}</span>
+                      : <span className="text-amber-700 font-medium">⏳ неплатена</span>}
+                  {inv.sent_at
+                    ? <span className="text-green-600 whitespace-nowrap">✉ изпратена {fmtDate(inv.sent_at)}</span>
+                    : <span className="text-gray-400 whitespace-nowrap">неизпратена</span>}
+                </div>
+
+                <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-100">
+                  {canPay && (
+                    <button onClick={() => markPaid(inv, 'bank')} className={`${btn} flex-1 bg-green-50 border-green-300 text-green-700`}>
+                      ✓ Платена
+                    </button>
+                  )}
+                  {canPay && (
+                    <button onClick={() => markPaid(inv, 'cash')} className={`${btn} bg-white border-green-300 text-green-700`}>
+                      💵 В брой
+                    </button>
+                  )}
+                  <a href={authUrl(`${API}/api/invoices/${inv.id}/pdf`)} target="_blank" rel="noreferrer"
+                    className={`${btn} bg-white border-gray-200 text-gray-700`} title="Отвори PDF" aria-label="Отвори PDF">
+                    📄
+                  </a>
+                  {prop?.email && (
+                    <button disabled={sending === inv.id} title="Изпрати по имейл" aria-label="Изпрати по имейл"
+                      onClick={() => { if (window.confirm(`Да изпратя ${isCN ? 'кредитно известие' : 'фактура'} ${inv.invoice_number} на ${prop.email}?`)) sendInvoice(inv) }}
+                      className={`${btn} bg-orange-50 border-orange-200 text-orange-700`}>
+                      {sending === inv.id ? '...' : '📧'}
+                    </button>
+                  )}
+                  <button onClick={() => setCardMore(more ? null : inv.id)} aria-expanded={more} aria-label="Още действия"
+                    className={`${btn} ${more ? 'bg-gray-100' : 'bg-white'} border-gray-200 text-gray-600 ml-auto`}>
+                    ⋯
+                  </button>
+                </div>
+
+                {more && (
+                  <div className="grid grid-cols-2 gap-2 mt-2">
+                    <button onClick={() => { setCardMore(null); openEdit(inv) }} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>✏️ Редактирай</button>
+                    {!isCN && (
+                      <button onClick={() => { setCardMore(null); setCnModal(inv); setCnForm({ reason: '', notes: '' }) }}
+                        className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>КИ</button>
+                    )}
+                    {kontrolisiEmail && (
+                      <button disabled={sendingKontrolisi === inv.id}
+                        onClick={() => { if (window.confirm(`Да изпратя ${inv.invoice_number} към Kontrolisi?`)) sendKontrolisi(inv) }}
+                        className={`${btn} bg-green-50 border-green-200 text-green-700`}>
+                        {sendingKontrolisi === inv.id ? '...' : '📊 Kontrolisi'}
+                      </button>
+                    )}
+                    {!isCN && inv.paid_at && inv.payment_method !== 'stripe' && !inv.bank_tx_id && !inv.manual_payment_id && role !== 'broker' && (
+                      <button onClick={() => unmarkPaid(inv)} className={`${btn} bg-gray-50 border-gray-200 text-gray-600`}>✗ Неплатена</button>
+                    )}
+                    {!isCN && inv.paid_at && inv.payment_method === 'stripe' && role !== 'broker' && (
+                      <button onClick={() => refundInvoice(inv)} className={`${btn} bg-orange-50 border-orange-200 text-orange-700`}>↩️ Refund</button>
+                    )}
+                    {role !== 'broker' && (
+                      <button onClick={() => deleteInvoice(inv)} className={`${btn} bg-red-50 border-red-200 text-red-600`}>🗑️ Изтрий</button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="bg-white rounded-xl shadow overflow-hidden max-[899px]:hidden">
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200 text-sm">
               <thead className="bg-gray-50">
@@ -835,7 +939,7 @@ export default function Invoices({ API, role }) {
             </table>
           </div>
         </div>
-      )}
+      </>)}
 
       {/* Recipient modal */}
       {recipientModal && (
