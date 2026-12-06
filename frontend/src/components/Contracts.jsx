@@ -491,6 +491,7 @@ const PLACEHOLDER_HELP = [
 
 export default function Contracts({ API }) {
   const [tab, setTab] = useState('list') // list | templates | new
+  const [cardMore, setCardMore] = useState(null) // телефон: картата с отворени „⋯“ действия
   const [contracts, setContracts] = useState([])
   const [templates, setTemplates] = useState([])
   const [properties, setProperties] = useState([])
@@ -1269,14 +1270,14 @@ export default function Contracts({ API }) {
             </div>
           </div>
 
-          {/* Summary */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+          {/* Summary — на телефон по три в ред и по-ниски, за да не изяждат екрана */}
+          <div className="grid grid-cols-3 md:grid-cols-5 gap-2 md:gap-3 mb-4">
             {Object.entries(STATUS_LABELS).map(([st, { label, color }]) => {
               const count = shown.filter(c => c.status === st).length
               return (
-                <div key={st} className="bg-white rounded-xl border border-gray-200 p-3 text-center">
+                <div key={st} className="bg-white rounded-xl border border-gray-200 p-2 md:p-3 text-center">
                   <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full ${color}`}>{label}</span>
-                  <div className="text-2xl font-bold text-gray-800 mt-1">{count}</div>
+                  <div className="text-xl md:text-2xl font-bold text-gray-800 mt-1">{count}</div>
                 </div>
               )
             })}
@@ -1284,10 +1285,10 @@ export default function Contracts({ API }) {
             {(() => {
               const missing = shown.filter(c => c.status === 'active' && !c.signed_pdf_path).length
               return (
-                <div className={`rounded-xl border p-3 text-center ${missing ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-200'}`}
+                <div className={`rounded-xl border p-2 md:p-3 text-center ${missing ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-200'}`}
                   title="Активни договори, за които няма качен подписан екземпляр">
                   <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full ${missing ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-700'}`}>✍️ Без подписан</span>
-                  <div className={`text-2xl font-bold mt-1 ${missing ? 'text-amber-700' : 'text-gray-800'}`}>{missing}</div>
+                  <div className={`text-xl md:text-2xl font-bold mt-1 ${missing ? 'text-amber-700' : 'text-gray-800'}`}>{missing}</div>
                 </div>
               )
             })()}
@@ -1299,8 +1300,129 @@ export default function Contracts({ API }) {
               <div className="text-4xl mb-2">{kindTab === 'интернет' ? '🌐' : '📋'}</div>
               <div>{kindTab === 'интернет' ? 'Няма интернет договори. Шаблон „🌐 Договор за интернет" → „+ Нов договор".' : 'Няма договори. Натиснете "+ Нов договор".'}</div>
             </div>
-          ) : (
-            <div className="bg-white rounded-xl shadow overflow-hidden">
+          ) : (<>
+            {/* Телефон (под 900px): таблицата с 9 колони беше отрязана (overflow-hidden)
+                и статусът, периодът и бутоните не се виждаха. Тук всеки договор е
+                карта; честите действия са отгоре, останалите — зад „⋯“. Пращането
+                по имейл и към Kontrolisi пита преди да тръгне. */}
+            <div className="space-y-2 min-[900px]:hidden">
+              {shown.map(c => {
+                const st = STATUS_LABELS[c.status] || STATUS_LABELS.draft
+                const isNet = kindOf(c) === 'интернет'
+                const more = cardMore === c.id
+                const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-sm font-medium border whitespace-nowrap disabled:opacity-50'
+                const phone = String(c.tenant_phone || '').trim()
+                const tel = (phone.split(/[,;/]|\sили\s/)[0] || '').replace(/[^\d+]/g, '')
+                const openBlob = (url) => apiFetch(url).then(r => r.blob()).then(b => window.open(URL.createObjectURL(b), '_blank'))
+                return (
+                  <div key={c.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-xs font-bold text-blue-700">{c.contract_number}</span>
+                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${st.color}`}>{st.label}</span>
+                        </div>
+                        <div className="font-semibold text-gray-800 mt-1 break-words">{c.tenant_name || '—'}</div>
+                        <div className="text-sm text-gray-500 break-words">{c.property_address || '—'}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold text-blue-700 whitespace-nowrap tabular-nums">
+                          {Number(c.monthly_rent || 0).toLocaleString('bg-BG')} {c.currency}
+                        </div>
+                        <div className="text-[11px] text-gray-400">{isNet ? 'такса/мес' : 'наем/мес'}</div>
+                      </div>
+                    </div>
+
+                    <div className="text-sm text-gray-600 mt-2 tabular-nums">
+                      {fmtDate(c.start_date)}{c.end_date ? ` → ${fmtDate(c.end_date)}` : ' → безсрочен'}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 mt-1 text-xs flex-wrap">
+                      {c.sent_at
+                        ? <span className="text-green-600">✉ изпратен {fmtDate(c.sent_at)}</span>
+                        : <span className="text-gray-400">неизпратен</span>}
+                      {c.signed_pdf_path
+                        ? <span className="text-green-700">✍️ подписан {fmtDate(c.signed_at)}</span>
+                        : c.status === 'active'
+                          ? <span className="text-amber-600 font-medium">⚠️ няма подписан екземпляр</span>
+                          : null}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-100">
+                      {c.status === 'draft' && (
+                        <button onClick={() => activateContract(c)} className={`${btn} flex-1 bg-green-50 border-green-300 text-green-700`}>
+                          ✅ Активирай
+                        </button>
+                      )}
+                      {/* При чернова „Активирай“ е главният бутон — тогава само иконата, за да се събере реда */}
+                      <button onClick={() => openBlob(`${API}/api/contracts/${c.id}/pdf`)} title="Договор PDF" aria-label="Договор PDF"
+                        className={`${btn} ${c.status === 'draft' ? '' : 'flex-1'} bg-white border-gray-200 text-gray-700`}>
+                        {c.status === 'draft' ? '📄' : '📄 Договор'}
+                      </button>
+                      {c.status !== 'draft' && (
+                        <button onClick={() => openSigned(c)}
+                          className={`${btn} ${c.signed_pdf_path ? 'bg-green-50 border-green-200 text-green-700' : 'bg-amber-50 border-amber-200 text-amber-700'}`}
+                          title={c.signed_pdf_path ? 'Подписан екземпляр' : 'Качи подписан екземпляр'} aria-label="Подписан екземпляр">
+                          ✍️
+                        </button>
+                      )}
+                      {tel && (
+                        <a href={`tel:${tel}`} className={`${btn} bg-white border-gray-200 text-gray-700`} title={`Обади се на ${phone}`} aria-label="Обади се">📞</a>
+                      )}
+                      <button onClick={() => setCardMore(more ? null : c.id)} aria-expanded={more} aria-label="Още действия"
+                        className={`${btn} ${more ? 'bg-gray-100' : 'bg-white'} border-gray-200 text-gray-600 ml-auto`}>
+                        ⋯
+                      </button>
+                    </div>
+
+                    {more && (
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        <button onClick={() => { setCardMore(null); openEdit(c) }} className={`${btn} bg-gray-50 border-gray-200 text-gray-700`}>✏️ Редактирай</button>
+                        {c.status === 'draft' && (
+                          <button onClick={() => { setCardMore(null); openSigned(c) }} className={`${btn} bg-amber-50 border-amber-200 text-amber-700`}>✍️ Подписан</button>
+                        )}
+                        <button onClick={() => { setCardMore(null); openAnnex(c) }} className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>📎 Анекс</button>
+                        {!isNet && (
+                          <button onClick={() => openBlob(`${API}/api/contracts/${c.id}/protocol/pdf`)} className={`${btn} bg-amber-50 border-amber-200 text-amber-700`}>📋 Протокол</button>
+                        )}
+                        <button onClick={() => regenerate(c)} disabled={regenerating === c.id} className={`${btn} bg-gray-50 border-gray-200 text-gray-600`}>
+                          {regenerating === c.id ? '…' : '🔄 Нов PDF'}
+                        </button>
+                        {c.id_front_path && (
+                          <button onClick={() => openBlob(`${API}/api/contracts/id-image/${c.id_front_path}`)} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>🪪 ЛК лице</button>
+                        )}
+                        {c.id_back_path && (
+                          <button onClick={() => openBlob(`${API}/api/contracts/id-image/${c.id_back_path}`)} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>🪪 ЛК гръб</button>
+                        )}
+                        <button disabled={sending === c.id}
+                          onClick={() => { if (!c.tenant_email || window.confirm(`Да изпратя договор ${c.contract_number} на ${c.tenant_email}?`)) sendContract(c) }}
+                          className={`${btn} bg-orange-50 border-orange-200 text-orange-700`}>
+                          {sending === c.id ? '...' : '📧 Изпрати'}
+                        </button>
+                        <button disabled={sendingKontrolisi === c.id}
+                          onClick={() => { if (window.confirm(`Да изпратя договор ${c.contract_number} към счетоводителя (Kontrolisi)?`)) sendContractKontrolisi(c) }}
+                          className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>
+                          {sendingKontrolisi === c.id ? '...' : '📊 Kontrolisi'}
+                        </button>
+                        {c.status === 'active' && c.tenant_email && (
+                          <button onClick={() => inviteTenant(c)} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>🔑 Покана</button>
+                        )}
+                        {c.status === 'active' && (
+                          <button onClick={() => { setCardMore(null); setTermModal(c); setTermDate(new Date().toISOString().slice(0,10)); setTermRelease(true) }}
+                            className={`${btn} bg-red-50 border-red-200 text-red-600`}>⛔ Прекрати</button>
+                        )}
+                        {c.status === 'terminated' && (
+                          <button onClick={() => { setCardMore(null); setReinstateModal(c); setReinstateDate(c.end_date || '') }}
+                            className={`${btn} bg-emerald-50 border-emerald-300 text-emerald-700`}>↩️ Възстанови</button>
+                        )}
+                        <button onClick={() => deleteContract(c)} className={`${btn} bg-red-50 border-red-200 text-red-600`}>🗑️ Изтрий</button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="bg-white rounded-xl shadow overflow-hidden max-[899px]:hidden">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
                 <thead className="bg-gray-50">
                   <tr>
@@ -1407,7 +1529,7 @@ export default function Contracts({ API }) {
                 </tbody>
               </table>
             </div>
-          )}
+          </>)}
         </div>
       ) })()}
 
