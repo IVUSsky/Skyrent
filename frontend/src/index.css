@@ -685,31 +685,52 @@ html[data-theme="skyrent"] .sky-m-title { font-family: var(--font-display); font
 .sky-m-shell main input[type="radio"] { width: 20px; height: 20px; }
 
 /* ── Компютър (от 900px, ShellChrome → .sky-d-shell): по-големи бутони ─────
-   Бутоните в разделите бяха 26–28px с 12px текст. Компонентите не се пипат —
-   само минимален размер и по-едър ситен текст. Бутоните с изрична височина
-   (h-…) са оразмерени нарочно и остават същите. */
-.sky-d-shell main button:not([class^="h-"]):not([class*=" h-"]) { min-height: 36px; min-width: 36px; }
+   Бутоните в разделите бяха 26–28px с 12–14px текст. Компонентите не се пипат —
+   тук: минимален размер, по-едър текст и по-широк вътрешен отстъп. Бутоните с
+   изрична височина (h-…) са оразмерени нарочно и остават същите. */
+.sky-d-shell main button:not([class^="h-"]):not([class*=" h-"]) { min-height: 42px; min-width: 42px; }
 .sky-d-shell main button.text-xs,
+.sky-d-shell main button.text-sm,
 .sky-d-shell main button.text-\[10px\],
 .sky-d-shell main button.text-\[11px\],
-.sky-d-shell main a.text-xs[class*="rounded"][class*="py-"] { font-size: 14px; }
+.sky-d-shell main button.text-\[12px\],
+.sky-d-shell main button.text-\[13px\],
+.sky-d-shell main a.text-xs[class*="rounded"][class*="py-"],
+.sky-d-shell main a.text-sm[class*="rounded"][class*="py-"] { font-size: 15.5px; }
+.sky-d-shell main button.px-2,
+.sky-d-shell main a.px-2[class*="rounded"] { padding-left: 11px; padding-right: 11px; }
+.sky-d-shell main button.px-2\.5,
+.sky-d-shell main button.px-3,
+.sky-d-shell main a.px-3[class*="rounded"] { padding-left: 15px; padding-right: 15px; }
+.sky-d-shell main button.px-4,
+.sky-d-shell main a.px-4[class*="rounded"] { padding-left: 20px; padding-right: 20px; }
 .sky-d-shell main a[class*="rounded"][class*="py-"] {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 36px;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 42px;
+}
+/* Полетата и падащите менюта до бутоните — същата височина, иначе лентите с
+   филтри изглеждат разнородни */
+.sky-d-shell main select,
+.sky-d-shell main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="hidden"]) {
+  min-height: 42px; font-size: 15px;
 }
 /* Иконки без текст (✏️ 📷 🗑 в таблиците на Имоти и Наематели) — p-1 без размер на шрифта */
 .sky-d-shell main button.p-1:not([class*="text-xs"]):not([class*="text-sm"]):not([class*="text-base"]):not([class*="text-lg"]),
-.sky-d-shell main button.p-1\.5:not([class*="text-xs"]):not([class*="text-sm"]):not([class*="text-base"]):not([class*="text-lg"]) { font-size: 17px; }
+.sky-d-shell main button.p-1\.5:not([class*="text-xs"]):not([class*="text-sm"]):not([class*="text-base"]):not([class*="text-lg"]),
+.sky-d-shell main a.p-1.rounded:not([class*="text-xs"]):not([class*="text-sm"]) { font-size: 20px; }
+.sky-d-shell main a.p-1.rounded { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; min-width: 42px; }
 /* Менюто горе (теми с хедър) */
-.sky-d-shell header .shell-nav-btn { font-size: 15px; padding: 9px 15px; }
-.sky-d-shell header button { min-height: 36px; }
+.sky-d-shell header nav button.shell-nav-btn { font-size: 16.5px; padding: 10px 17px; }
+.sky-d-shell header button { min-height: 42px; }
 .sky-d-shell header button.text-xs,
-.sky-d-shell header span.text-xs { font-size: 14px; }
+.sky-d-shell header button.text-sm,
+.sky-d-shell header span.text-xs { font-size: 15.5px; }
 /* Темата Skyrent: страничното меню и лентата над съдържанието */
-.sky-d-shell .sky-nav-row { font-size: 14.5px; padding: 11px 12px; }
-.sky-d-shell .sky-nav-icon { font-size: 14px; }
-.sky-d-shell .sky-topbar button { min-height: 36px; }
+.sky-d-shell .sky-nav-row { font-size: 16px; padding: 12px 14px; }
+.sky-d-shell .sky-nav-icon { font-size: 16px; }
+.sky-d-shell .sky-topbar button { min-height: 42px; }
 .sky-d-shell .sky-topbar button.text-xs,
-.sky-d-shell .sky-topbar span.text-xs { font-size: 14px; }
+.sky-d-shell .sky-topbar button.text-sm,
+.sky-d-shell .sky-topbar span.text-xs { font-size: 15.5px; }
 
 /* Листът „Още“ */
 .sky-m-sheet-wrap { position: fixed; inset: 0; z-index: 60; }
