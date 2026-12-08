@@ -684,6 +684,33 @@ html[data-theme="skyrent"] .sky-m-title { font-family: var(--font-display); font
 .sky-m-shell main input[type="checkbox"],
 .sky-m-shell main input[type="radio"] { width: 20px; height: 20px; }
 
+/* ── Компютър (от 900px, ShellChrome → .sky-d-shell): по-големи бутони ─────
+   Бутоните в разделите бяха 26–28px с 12px текст. Компонентите не се пипат —
+   само минимален размер и по-едър ситен текст. Бутоните с изрична височина
+   (h-…) са оразмерени нарочно и остават същите. */
+.sky-d-shell main button:not([class^="h-"]):not([class*=" h-"]) { min-height: 36px; min-width: 36px; }
+.sky-d-shell main button.text-xs,
+.sky-d-shell main button.text-\[10px\],
+.sky-d-shell main button.text-\[11px\],
+.sky-d-shell main a.text-xs[class*="rounded"][class*="py-"] { font-size: 14px; }
+.sky-d-shell main a[class*="rounded"][class*="py-"] {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 36px;
+}
+/* Иконки без текст (✏️ 📷 🗑 в таблиците на Имоти и Наематели) — p-1 без размер на шрифта */
+.sky-d-shell main button.p-1:not([class*="text-xs"]):not([class*="text-sm"]):not([class*="text-base"]):not([class*="text-lg"]),
+.sky-d-shell main button.p-1\.5:not([class*="text-xs"]):not([class*="text-sm"]):not([class*="text-base"]):not([class*="text-lg"]) { font-size: 17px; }
+/* Менюто горе (теми с хедър) */
+.sky-d-shell header .shell-nav-btn { font-size: 15px; padding: 9px 15px; }
+.sky-d-shell header button { min-height: 36px; }
+.sky-d-shell header button.text-xs,
+.sky-d-shell header span.text-xs { font-size: 14px; }
+/* Темата Skyrent: страничното меню и лентата над съдържанието */
+.sky-d-shell .sky-nav-row { font-size: 14.5px; padding: 11px 12px; }
+.sky-d-shell .sky-nav-icon { font-size: 14px; }
+.sky-d-shell .sky-topbar button { min-height: 36px; }
+.sky-d-shell .sky-topbar button.text-xs,
+.sky-d-shell .sky-topbar span.text-xs { font-size: 14px; }
+
 /* Листът „Още“ */
 .sky-m-sheet-wrap { position: fixed; inset: 0; z-index: 60; }
 .sky-m-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.45); animation: skyMFade .18s ease; }
