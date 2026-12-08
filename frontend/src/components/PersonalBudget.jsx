@@ -759,7 +759,7 @@ export default function PersonalBudget() {
       </div>
 
       {/* Income list */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 overflow-x-auto">
         <h3 className="text-sm font-bold text-gray-800 mb-3">📋 Доходи (последен месец от периода)</h3>
         {income.length === 0 ? (
           <p className="text-sm text-gray-400 py-6 text-center">Няма доходи. Добави първия или импортирай банка.</p>
