@@ -63,6 +63,11 @@ const TabFallback = () => (
   </div>
 )
 
+// Ширина на съдържанието (хедър, обявления, основна част — трите са подравнени).
+// До 1600px екран: както винаги, до 1280px. На широк монитор (1920, 2560) 1280px
+// оставяше по 300–600px празно отстрани → там до 92% от екрана, но не над 2000px.
+const SHELL_W = 'max-w-7xl min-[1600px]:max-w-[min(2000px,92vw)] mx-auto px-4 min-[1600px]:px-6'
+
 // Шеловете. Под темата `skyrent` (и само от 900px нагоре) менюто слиза
 // отляво като групиран сайдбар; всяка друга тема от 900px нагоре
 // запазва историческия хоризонтален хедър непроменен. Превключва се от
@@ -173,7 +178,7 @@ function AnnouncementBar({ API }) {
   if (!items.length) return null
   const ICON = { news: '📢', offer: '🎁', service: '🏠' }
   return (
-    <div className="max-w-7xl mx-auto px-4 pt-3 space-y-2">
+    <div className={`${SHELL_W} pt-3 space-y-2`}>
       {items.map(a => (
         <div key={a.id} className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
           <div className="min-w-0">
@@ -521,7 +526,7 @@ export default function App() {
       }
       header={
       <header className="shadow-lg" style={{ background: 'var(--shell-bg)' }}>
-        <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-5 flex-wrap">
+        <div className={`${SHELL_W} py-2 flex items-center gap-x-5 gap-y-2 flex-wrap`}>
           {/* Логото води към публичния сайт (/?site=1 работи и логнат) */}
           <a href="/?site=1" title="Към сайта" className="shrink-0" style={{ background: 'white', borderRadius: '7px', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
             {/* org 1 (Sky Capital) → винаги PNG логото; чужди org-и → тяхно лого, иначе име */}
@@ -533,7 +538,7 @@ export default function App() {
               <img src="/sky_capital_logo.png" alt="Sky Capital" style={{ height: '42px', display: 'block' }} />
             )}
           </a>
-          <nav className="flex gap-1 flex-wrap items-center">
+          <nav className="flex gap-1 flex-wrap items-center order-last basis-full">
             {tabs.map(tab => (
               <button
                 key={tab.id}
@@ -599,7 +604,7 @@ export default function App() {
 
       <AnnouncementBar API={API} />
 
-      <main className="max-w-7xl mx-auto px-4 py-6">
+      <main className={`${SHELL_W} py-6`}>
         {role !== 'tenant' && <Onboarding API={API} tab={validTab} onNavigate={navigateTo} />}
         {role !== 'tenant' && entityInfo.individual && <TaxSeasonReminder onGoToTax={() => setActiveTab('invoices')} />}
         <ErrorBoundary resetKey={validTab}>

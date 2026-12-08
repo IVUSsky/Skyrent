@@ -122,7 +122,7 @@ function DepositsTab({ API, properties }) {
 
       {/* Retained by month */}
       {data.retainedByMonth?.length > 0 && (
-        <div className="bg-white rounded-xl border border-red-200 overflow-hidden shadow-sm">
+        <div className="bg-white rounded-xl border border-red-200 overflow-x-auto shadow-sm">
           <div className="px-5 py-3 border-b bg-red-50">
             <h3 className="font-semibold text-red-700 text-sm">💰 Задържани депозити (приход) — по месец</h3>
           </div>
@@ -151,7 +151,7 @@ function DepositsTab({ API, properties }) {
 
       {/* Per property */}
       {data.summary.length > 0 && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+        <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
           <div className="px-5 py-3 border-b bg-gray-50">
             <h3 className="font-semibold text-gray-700 text-sm">По имот</h3>
           </div>
@@ -217,7 +217,7 @@ function DepositsTab({ API, properties }) {
 
       {/* All deposit transactions with Retain button */}
       {data.details?.length > 0 && (
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+        <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
           <button onClick={() => setShowDetails(v => !v)}
             className="w-full px-5 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors">
             <span className="font-semibold text-gray-700 text-sm">Всички депозитни транзакции ({data.details.length})</span>
@@ -340,7 +340,7 @@ function RulesTab({ API, properties }) {
       </div>
 
       {/* Rules list */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-x-auto">
         <div className="px-5 py-3 border-b border-gray-100 flex items-center justify-between">
           <h3 className="font-bold text-gray-800">Запазени правила ({rules.length})</h3>
         </div>
@@ -551,7 +551,7 @@ function TransactionsTab({ API, properties, onRuleCreated }) {
     <div className="space-y-4">
       {/* Auto-learn toast */}
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-green-700 text-white text-sm px-5 py-3 rounded-xl shadow-xl max-w-sm">
+        <div className="fixed bottom-6 right-6 max-[899px]:bottom-28 max-[899px]:left-4 max-[899px]:right-4 z-50 bg-green-700 text-white text-sm px-5 py-3 rounded-xl shadow-xl max-w-sm max-[899px]:max-w-none">
           {toast}
         </div>
       )}
@@ -599,8 +599,57 @@ function TransactionsTab({ API, properties, onRuleCreated }) {
         </div>
       </div>
 
+      {/* Телефон (под 900px): таблицата е 1000 px широка → три екрана скрол встрани,
+          за да стигнеш до категорията. Карти: дата и сума горе, контрагент и
+          основание, после категория и имот на цял ред (същите функции за запис). */}
+      <div className="space-y-2 min-[900px]:hidden">
+        {rows.map(tx => (
+          <div key={tx.id} className={`rounded-xl border shadow-sm p-3.5 ${tx.validated === 0 ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-100'}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-gray-500 tabular-nums">
+                  {tx.дата}
+                  {tx.rule_id ? <span className="ml-1.5 text-blue-500" title="Авто по правило">⚡ правило</span> : null}
+                  {tx.validated === 0 ? <span className="ml-1.5 text-amber-700 font-medium">· за проверка</span> : null}
+                </div>
+                <div className="font-semibold text-gray-800 break-words">{tx.контрагент || '—'}</div>
+              </div>
+              <div className={`shrink-0 font-bold whitespace-nowrap tabular-nums ${tx.operation === 'Кт' ? 'text-green-700' : 'text-red-700'}`}>
+                {tx.operation === 'Кт' ? '+' : '-'}{fmt(tx.сума)}
+              </div>
+            </div>
+            {tx.основание && <div className="text-sm text-gray-500 break-words line-clamp-2 mt-0.5">{tx.основание}</div>}
+            <div className="grid grid-cols-2 gap-2 mt-2.5">
+              <select value={tx.категория || ''} onChange={e => updateCategory(tx, e.target.value)} aria-label="Категория"
+                className={`w-full min-w-0 border rounded-lg px-2 py-2 text-sm ${CATEGORY_STYLES[tx.категория] || 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                {ALL_CATS.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select value={tx.property_id || ''} onChange={e => e.target.value && updateProperty(tx, Number(e.target.value))} aria-label="Имот"
+                className="w-full min-w-0 border rounded-lg px-2 py-2 text-sm bg-gray-50 text-gray-700 border-gray-200">
+                <option value="" disabled>— имот —</option>
+                {properties.map(p => <option key={p.id} value={p.id}>#{p.id} {p['адрес']}</option>)}
+              </select>
+            </div>
+          </div>
+        ))}
+        {!loading && rows.length === 0 && (
+          <div className="text-center text-gray-400 py-10">Няма транзакции за избраните филтри.</div>
+        )}
+        {total > LIMIT && (
+          <div className="flex items-center justify-between gap-2 text-sm text-gray-500 pt-1">
+            <span>{offset + 1}–{Math.min(offset + LIMIT, total)} от {total}</span>
+            <div className="flex gap-2">
+              <button disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - LIMIT))}
+                className="px-3 border border-gray-300 rounded-lg bg-white disabled:opacity-40">← Назад</button>
+              <button disabled={offset + LIMIT >= total} onClick={() => setOffset(o => o + LIMIT)}
+                className="px-3 border border-gray-300 rounded-lg bg-white disabled:opacity-40">Напред →</button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Table */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden max-[899px]:hidden">
         <div className="overflow-x-auto max-h-[calc(100vh-360px)] overflow-y-auto">
           <table className="min-w-full divide-y divide-gray-100 text-sm">
             <thead className="bg-gray-50 sticky top-0 z-10">

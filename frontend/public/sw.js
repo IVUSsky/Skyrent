@@ -3,7 +3,9 @@
 // cache-first for static assets (CSS, JS, images, fonts).
 // API calls are always network — never cache /api/.
 
-const CACHE_NAME = 'skyrent-v3';
+// v4: заявките с cache:'no-store' минават покрай SW (проверката за нова версия,
+// components/UpdateNotice.jsx) — иначе статичният клон връщаше кеширания index.html.
+const CACHE_NAME = 'skyrent-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -37,6 +39,11 @@ self.addEventListener('fetch', (event) => {
 
   // Only handle same-origin GET requests
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Изрично „без кеш“ (проверката за нова версия) → направо към мрежата, без запис в кеша
+  if (event.request.cache === 'no-store') {
     return;
   }
 
