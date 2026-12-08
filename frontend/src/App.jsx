@@ -526,7 +526,7 @@ export default function App() {
       }
       header={
       <header className="shadow-lg" style={{ background: 'var(--shell-bg)' }}>
-        <div className={`${SHELL_W} py-2 flex items-center gap-5 flex-wrap`}>
+        <div className={`${SHELL_W} py-2 flex items-center gap-x-5 gap-y-2 flex-wrap`}>
           {/* Логото води към публичния сайт (/?site=1 работи и логнат) */}
           <a href="/?site=1" title="Към сайта" className="shrink-0" style={{ background: 'white', borderRadius: '7px', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
             {/* org 1 (Sky Capital) → винаги PNG логото; чужди org-и → тяхно лого, иначе име */}
@@ -538,7 +538,7 @@ export default function App() {
               <img src="/sky_capital_logo.png" alt="Sky Capital" style={{ height: '42px', display: 'block' }} />
             )}
           </a>
-          <nav className="flex gap-1 flex-wrap items-center">
+          <nav className="flex gap-1 flex-wrap items-center order-last basis-full">
             {tabs.map(tab => (
               <button
                 key={tab.id}
