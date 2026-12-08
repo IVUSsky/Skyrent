@@ -510,6 +510,25 @@ html[data-theme="skyrent"] .sky-content > main { max-width: none; padding: 24px 
   }
 }
 
+/* „Има нова версия“ (UpdateNotice) — долу вдясно; на телефон над долната лента */
+.sky-update {
+  position: fixed; z-index: 70; right: 20px; bottom: 20px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 10px 10px 16px; border-radius: 14px;
+  background: var(--shell-bg); color: var(--shell-fg-strong);
+  font-family: var(--font-sans); font-size: 14px; font-weight: 600;
+  box-shadow: 0 14px 34px -14px rgba(0,0,0,.5);
+}
+.sky-update button {
+  min-height: 40px; padding: 0 14px; border-radius: 10px; border: 0; cursor: pointer;
+  background: var(--accent); color: #fff; font: inherit;
+}
+.sky-update .sky-update-x { background: transparent; color: var(--shell-fg); padding: 0 8px; font-size: 20px; }
+@media (max-width: 899px) {
+  .sky-update { left: 12px; right: 12px; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .sky-update > span { flex: 1; min-width: 0; }
+}
+
 /* Сгъваем раздел на телефон (MobileFold). Лентата съществува само под 900px. */
 .sky-fold-head {
   display: flex; align-items: center; gap: 10px; width: 100%;
