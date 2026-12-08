@@ -97,7 +97,7 @@ function ShellChrome({ sidebar, header, topbar, mobileTop, mobileNav, children }
 
   if (effective === 'skyrent' && wide) {
     return (
-      <div className="flex min-h-screen" style={{ background: 'var(--page-bg)' }}>
+      <div className="sky-d-shell flex min-h-screen" style={{ background: 'var(--page-bg)' }}>
         {sidebar}
         <div className="sky-content flex-1 min-w-0 flex flex-col">
           {topbar}
@@ -107,7 +107,7 @@ function ShellChrome({ sidebar, header, topbar, mobileTop, mobileNav, children }
     )
   }
   return (
-    <div className="min-h-screen" style={{ background: 'var(--page-bg)' }}>
+    <div className="sky-d-shell min-h-screen" style={{ background: 'var(--page-bg)' }}>
       {header}
       {children}
     </div>
