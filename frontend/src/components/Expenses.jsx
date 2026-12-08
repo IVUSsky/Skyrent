@@ -318,7 +318,7 @@ function InvoiceCard({ inv, properties, counterparties, API, onChange, onDelete,
       </div>
 
       {/* Footer */}
-      <div className="flex items-center gap-3 mt-3 pt-3 border-t border-gray-200">
+      <div className="flex items-center gap-3 mt-3 pt-3 border-t border-gray-200 flex-wrap">
         <label className="flex items-center gap-1.5 cursor-pointer text-sm">
           <input type="checkbox" checked={form.paid} onChange={togglePaid}
             className="w-4 h-4 rounded text-green-600"/>
@@ -327,7 +327,7 @@ function InvoiceCard({ inv, properties, counterparties, API, onChange, onDelete,
           </span>
         </label>
         {inv.xml_exported ? <span className="text-xs text-blue-500">📥 XML</span> : null}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex gap-2 flex-wrap justify-end">
           <button onClick={toggleItems}
             className="px-3 py-1.5 text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded hover:bg-emerald-200"
             title="Артикулите от фактурата — кодове, количества, цени">
@@ -610,7 +610,7 @@ function CounterpartiesTab({ API }) {
         placeholder="🔍 Търси по наименование или IBAN..."
         className="w-full border border-gray-200 rounded-lg px-4 py-2 mb-3 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"/>
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+      <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
         <table className="min-w-full divide-y divide-gray-100 text-sm">
           <thead className="bg-gray-50">
             <tr>
@@ -891,7 +891,7 @@ function AnalysisTab({ API }) {
 
         {/* By property */}
         {Object.keys(propMap).length > 0 && (
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+          <div className="bg-white rounded-xl border border-gray-200 overflow-x-auto shadow-sm">
             <div className="px-5 py-3 border-b">
               <h4 className="font-semibold text-gray-700 text-sm">По имот</h4>
             </div>
@@ -941,7 +941,7 @@ function AnalysisTab({ API }) {
         </div>
 
         {invest.items?.length > 0 && (
-          <div className="bg-white rounded-xl border border-indigo-200 overflow-hidden shadow-sm">
+          <div className="bg-white rounded-xl border border-indigo-200 overflow-x-auto shadow-sm">
             <button
               onClick={() => setShowInvestList(v => !v)}
               className="w-full px-5 py-3 flex items-center justify-between hover:bg-indigo-50 transition-colors"
@@ -1376,7 +1376,60 @@ export default function Expenses({ API }) {
           ) : filteredInvoices.length === 0 ? (
             <div className="text-center py-10 text-gray-400">Няма резултати за търсенето.</div>
           ) : (
-            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+            <>
+            {/* Телефон (под 900px): таблицата с 8 колони беше overflow-hidden → сумата,
+                категорията и бутоните бяха отрязани. Карти; тап отваря същата InvoiceCard. */}
+            <div className="space-y-2 min-[900px]:hidden">
+              {filteredInvoices.map(inv => {
+                const isOpen = expandedId === inv.id
+                return (
+                  <div key={inv.id} className={`rounded-xl border shadow-sm ${isOpen ? 'bg-blue-50 border-blue-200' : 'bg-white border-gray-100'}`}>
+                    <div className="flex items-start gap-3 p-3.5 cursor-pointer" onClick={() => setExpandedId(isOpen ? null : inv.id)}>
+                      <label className="shrink-0 -m-2 p-2 flex items-center" onClick={e => e.stopPropagation()}>
+                        <input type="checkbox" checked={selected.includes(inv.id)} aria-label="Избери"
+                          onChange={e => toggleSelect(inv.id, e.target.checked)} className="w-5 h-5 rounded text-blue-600" />
+                      </label>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="font-semibold text-gray-800 break-words min-w-0">
+                            {inv.supplier_name || <span className="text-gray-400 italic">{inv.filename}</span>}
+                          </div>
+                          <div className="shrink-0 font-bold text-gray-800 whitespace-nowrap tabular-nums">
+                            {inv.amount ? <>{fmt(inv.amount)} <span className="text-xs text-gray-500">{inv.currency}</span></> : <span className="text-gray-300">—</span>}
+                          </div>
+                        </div>
+                        {inv.reason && <div className="text-sm text-gray-500 break-words line-clamp-2">{inv.reason}</div>}
+                        <div className="flex items-center gap-1.5 flex-wrap mt-2 text-xs">
+                          <span className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${STATUS_COLOR[inv.status]||STATUS_COLOR.pending}`}>
+                            {STATUS_LABEL[inv.status]||inv.status}
+                          </span>
+                          {inv.expense_category && (
+                            <span className={`px-2 py-0.5 rounded border capitalize ${CAT_COLOR[inv.expense_category]||'bg-gray-50 border-gray-200'}`}>{inv.expense_category}</span>
+                          )}
+                          {inv.месец && <span className="text-gray-500">{inv.месец}</span>}
+                          <span className={`ml-auto font-medium ${inv.paid ? 'text-green-700' : 'text-gray-400'}`}>{inv.paid ? '✓ платена' : 'неплатена'}</span>
+                        </div>
+                      </div>
+                    </div>
+                    {isOpen && (
+                      <div className="px-3 pb-3 border-t border-blue-100 pt-3">
+                        <InvoiceCard
+                          inv={inv}
+                          properties={properties}
+                          counterparties={counterparties}
+                          API={API}
+                          onChange={() => { loadInvoices(); reloadCPs() }}
+                          onDelete={deleteInvoice}
+                          selected={selected.includes(inv.id)}
+                          onSelect={toggleSelect}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm max-[899px]:hidden">
               <table className="min-w-full divide-y divide-gray-100 text-sm">
                 <thead className="bg-gray-50">
                   <tr>
@@ -1457,6 +1510,7 @@ export default function Expenses({ API }) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}
