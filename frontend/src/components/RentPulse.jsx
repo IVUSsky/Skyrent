@@ -44,6 +44,9 @@ function statusOf(p) {
 export default function RentPulse({ API, onNavigate }) {
   const [data, setData] = useState(null)
   const [err, setErr]   = useState(null)
+  // Само на телефон: платените редове се скриват, за да се види веднага кой
+  // НЕ е платил. На десктоп списъкът е винаги пълен (CSS в index.css).
+  const [showPaid, setShowPaid] = useState(false)
 
   useEffect(() => {
     apiFetch(`${API}/api/properties/rent-status`)
@@ -75,9 +78,10 @@ export default function RentPulse({ API, onNavigate }) {
   })
 
   const go = (tab) => onNavigate && onNavigate(tab)
+  const paidRows = rows.filter(p => statusOf(p).kind === 'paid').length
 
   return (
-    <section className="rp">
+    <section className={`rp${showPaid ? ' rp-show-paid' : ''}`}>
       <div className="rp-kpis">
         <div className="rp-kpi"><span className="rp-rule" style={{ background: 'var(--page-fg)' }} />
           <div className="rp-eyebrow">Начислен наем</div>
@@ -137,6 +141,15 @@ export default function RentPulse({ API, onNavigate }) {
               </tbody>
             </table>
           </div>
+          {paidRows > 0 && (
+            <button type="button" className="rp-paid-toggle" onClick={() => setShowPaid(v => !v)}>
+              {showPaid
+                ? 'Скрий платените'
+                : paidRows === rows.length
+                  ? `Всички са платили · покажи ${paidRows}`
+                  : `Покажи и платените (${paidRows})`}
+            </button>
+          )}
         </div>
 
         <div className="rp-action">

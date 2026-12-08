@@ -1,5 +1,6 @@
 import { apiFetch } from '../api'
 import RentPulse from './RentPulse'
+import MobileFold from './MobileFold'
 import React, { useState, useEffect } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell
@@ -208,6 +209,8 @@ export default function Dashboard({ API, onNavigate }) {
 
       {/* KPI Grid — ОПЕРАТИВЕН месечен пулс. Портфейлните метрики (NOI/DSCR/
           LTV/Cap Rate/Капитал/Активи) живеят в 📊 Инвеститор — без дублаж. */}
+      <MobileFold id="dash_kpi" title="Показатели"
+        summary={`CF ${realNetCf >= 0 ? '+' : ''}${fmt(realNetCf)} €`} summaryTone={realNetCf >= 0 ? 'pos' : 'neg'}>
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
         <KpiCard
           label="Месечен наем"
@@ -252,9 +255,11 @@ export default function Dashboard({ API, onNavigate }) {
           icon="📅"
         />
       </div>
+      </MobileFold>
 
       {/* Expenses section */}
       {monthly.length > 0 && (
+        <MobileFold id="dash_exp" title="💸 Разходи" summary={`${fmt(bankExpensesCurMonth)} € този месец`}>
         <div className="bg-white rounded-xl shadow border border-gray-100 p-5 mb-8">
           <h3 className="iv-section-h">💸 Разходи</h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
@@ -344,9 +349,12 @@ export default function Dashboard({ API, onNavigate }) {
             </div>
           </div>
         </div>
+        </MobileFold>
       )}
 
       {/* ── Финансово резюме / P&L ── */}
+      <MobileFold id="dash_pl" title="📊 Финансово резюме"
+        summary={`${netProfit >= 0 ? '+' : ''}${fmt(netProfit)} €`} summaryTone={netProfit >= 0 ? 'pos' : 'neg'}>
       <div className="bg-white rounded-xl shadow border border-gray-100 p-5 mb-8">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
           <h3 className="iv-section-h">📊 Финансово резюме</h3>
@@ -485,7 +493,10 @@ export default function Dashboard({ API, onNavigate }) {
         </div>
       </div>
 
+      </MobileFold>
+
       {/* Group breakdown */}
+      <MobileFold id="dash_groups" title="По групи имоти" summary={`${Object.keys(metrics.by_group || {}).length} групи`}>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
         {Object.entries(metrics.by_group || {}).map(([group, data]) => (
           <div key={group} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
@@ -512,7 +523,10 @@ export default function Dashboard({ API, onNavigate }) {
         ))}
       </div>
 
+      </MobileFold>
+
       {/* Bar chart - rent by район */}
+      <MobileFold id="dash_rayon" title="Наем по район" summary={`${rayonData.length} района`}>
       <div className="bg-white rounded-xl shadow p-5 border border-gray-100 mb-8">
         <h3 className="iv-section-h">Наем по район (€/мес)</h3>
         <ResponsiveContainer width="100%" height={280}>
@@ -538,8 +552,11 @@ export default function Dashboard({ API, onNavigate }) {
           </BarChart>
         </ResponsiveContainer>
       </div>
+      </MobileFold>
 
       {/* Monthly cashflow table */}
+      <MobileFold id="dash_cf" title="Месечен кеш флоу"
+        summary={monthly.length ? `${monthly.length} месеца` : 'няма импорт'}>
       {monthly.length > 0 && (
         <div className="bg-white rounded-xl shadow overflow-hidden border border-gray-100">
           <div className="px-5 py-4 border-b border-gray-200">
@@ -579,6 +596,7 @@ export default function Dashboard({ API, onNavigate }) {
           <div>Няма импортирани транзакции. Използвайте таб <strong>Импорт</strong>, за да заредите банков отчет.</div>
         </div>
       )}
+      </MobileFold>
     </div>
   )
 }

@@ -465,8 +465,11 @@ html[data-theme="skyrent"] .sky-content > main { max-width: none; padding: 24px 
     gap: 3px 12px; padding: 11px 16px; border-bottom: 1px solid var(--surface-border);
   }
   .rp-table tbody tr:last-child { border-bottom: 0; }
-  /* !important — .fin-surface tbody td налага 11px отстъп с !important */
-  .rp-table td { padding: 0 !important; border: 0 !important; font-size: 13px; }
+  /* .fin-surface tbody td налага padding-top/bottom 11px с !important и по-висока
+     специфичност — затова селекторът е .fin-surface .rp-table tbody td, не само .rp-table td
+     (със слабия селектор всеки ред излизаше 114 px вместо ~60). */
+  .rp-table td,
+  .fin-surface .rp-table tbody td { padding: 0 !important; border: 0 !important; font-size: 13px; }
   .rp-table td.rp-addr   { grid-column: 1; grid-row: 1; font-size: 14px; overflow-wrap: anywhere; }
   .rp-table td.rp-num    { grid-column: 2; grid-row: 1; font-size: 14px; }
   .rp-table td.rp-tenant { grid-column: 1; grid-row: 2; overflow-wrap: anywhere; }
@@ -492,6 +495,39 @@ html[data-theme="skyrent"] .sky-content > main { max-width: none; padding: 24px 
   transition: background .14s ease;
 }
 .rp-act-btn:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+/* „Кой е платил“ на телефон: първо „Изисква действие“, после само неплатените;
+   платените са зад бутон. На десктоп — без промяна (бутонът не се показва). */
+.rp-paid-toggle { display: none; }
+@media (max-width: 899px) {
+  .rp-action { order: -1; }
+  .rp:not(.rp-show-paid) .rp-table tbody tr[data-st="paid"] { display: none; }
+  .rp-paid-toggle {
+    display: flex; align-items: center; justify-content: center;
+    width: calc(100% - 32px); margin: 6px 16px 14px; min-height: 44px;
+    background: transparent; border: 1px solid var(--surface-border); border-radius: 10px;
+    color: var(--accent); font-family: var(--font-sans); font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+}
+
+/* Сгъваем раздел на телефон (MobileFold). Лентата съществува само под 900px. */
+.sky-fold-head {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: 52px; padding: 12px 16px; margin-bottom: 10px;
+  background: var(--surface); border: 1px solid var(--surface-border); border-radius: 14px;
+  color: var(--page-fg); font-family: var(--font-sans); font-size: 15px; font-weight: 600;
+  text-align: left; cursor: pointer;
+}
+.sky-fold-title { min-width: 0; overflow-wrap: anywhere; }
+.sky-fold-sum {
+  margin-left: auto; padding-left: 6px; white-space: nowrap;
+  font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.sky-fold-sum.is-pos { color: var(--pos); }
+.sky-fold-sum.is-neg { color: var(--neg); }
+.sky-fold-chev { flex-shrink: 0; color: var(--muted); transition: transform .15s ease; }
+.sky-fold.is-open .sky-fold-chev { transform: rotate(180deg); }
+.sky-fold.is-open > .sky-fold-head { margin-bottom: 12px; }
 
 /* ── Банков импорт · лента с резултата ─────────────────────────────────────
    „24 от 27 превода са разпознати автоматично · 3 чакат решение" */
