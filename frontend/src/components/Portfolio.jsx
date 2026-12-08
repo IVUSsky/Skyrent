@@ -24,6 +24,8 @@ export default function Portfolio({ API, role }) {
   const [error, setError] = useState(null)
   const [sort, setSort] = useState({ key: 'id', dir: 'asc' })   // сортиране на таблицата
   const [delConfirmProp, setDelConfirmProp] = useState(null)     // потвърждение за триене на имот
+  const [cardMore, setCardMore] = useState(null)   // телефон: картата с отворени „⋯“ действия
+  const [cardQ, setCardQ] = useState('')           // телефон: търсене по адрес/наемател/район
   const [editingProp, setEditingProp] = useState(null)
   const [editForm, setEditForm] = useState({})
   const [saving, setSaving] = useState(false)
@@ -460,7 +462,107 @@ export default function Portfolio({ API, role }) {
         </div>
       )}
 
-      <div className="bg-white rounded-xl shadow overflow-hidden">
+      {/* Телефон (под 900px): карти вместо таблицата с 11 колони — адрес и наем
+          горе, район/тип/площ и наемател отдолу; редките действия са зад „⋯“. */}
+      {(() => {
+        const q = cardQ.trim().toLowerCase()
+        const shown = q
+          ? sortedProps.filter(p => ['адрес', 'наемател', 'район', 'тип'].some(k => String(p[k] || '').toLowerCase().includes(q)))
+          : sortedProps
+        const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-sm font-medium border whitespace-nowrap'
+        return (
+          <div className="min-[900px]:hidden space-y-2">
+            <div className="flex gap-2">
+              <input type="search" value={cardQ} onChange={e => setCardQ(e.target.value)}
+                placeholder="Търси адрес, наемател, район…"
+                className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2 text-base bg-white" />
+              <select value={`${sort.key}:${sort.dir}`} aria-label="Подреди"
+                onChange={e => { const [key, dir] = e.target.value.split(':'); setSort({ key, dir }) }}
+                className="border border-gray-300 rounded-lg px-2 py-2 text-base bg-white">
+                <option value="id:asc">№</option>
+                <option value="адрес:asc">Адрес</option>
+                <option value="наем:desc">Наем ↓</option>
+                <option value="район:asc">Район</option>
+                <option value="статус:asc">Статус</option>
+              </select>
+            </div>
+            {shown.length === 0 && (
+              <div className="text-center text-gray-400 text-sm py-8">Няма имоти по „{cardQ}“</div>
+            )}
+            {shown.map(p => {
+              const cost = (p['покупна'] || 0) + (p['ремонт'] || 0) + (p['ремонт_фактури'] || 0)
+              const more = cardMore === p.id
+              const meta = [p['район'], p['тип'], p['площ'] ? `${p['площ']} м²` : null].filter(Boolean).join(' · ')
+              return (
+                <div key={p.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-gray-900 break-words">{p['адрес']}</div>
+                      {meta && <div className="text-sm text-gray-500 break-words">{meta}</div>}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-bold text-gray-800 whitespace-nowrap tabular-nums">{p['наем'] ? `${fmt(p['наем'])} €` : '—'}</div>
+                      {p['статус'] && (
+                        <span className={`inline-flex items-center px-2 py-0.5 mt-0.5 rounded-full text-xs font-medium ${STATUS_COLORS[p['статус']] || 'bg-gray-100 text-gray-600'}`}>
+                          {p['статус']}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <div className="min-w-0">
+                      <div className="text-sm text-gray-700 truncate">{p['наемател'] || <span className="text-gray-400">— без наемател</span>}</div>
+                      {!broker && (cost > 0 || p.market_val) && (
+                        <div className="text-xs text-gray-500 tabular-nums truncate">
+                          {cost > 0 && <>вложени {fmt(cost)} €{p['ремонт_фактури'] > 0 ? ' 🧾' : ''}</>}
+                          {cost > 0 && p.market_val ? ' · ' : ''}
+                          {p.market_val ? <>пазарна {fmt(p.market_val)} €</> : null}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex gap-1.5 shrink-0">
+                      <button onClick={() => openEdit(p)} aria-label="Редактирай" title="Редактирай"
+                        className={`${btn} px-0 w-11 bg-white border-gray-200 text-gray-700`}>✏️</button>
+                      <button onClick={() => openPhotos(p)} aria-label="Снимки и обява" title="Снимки и обява"
+                        className={`${btn} px-0 w-11 bg-white border-gray-200 text-gray-700`}>📷</button>
+                      <button onClick={() => { setCardMore(more ? null : p.id); setDelConfirmProp(null) }} aria-expanded={more} aria-label="Още действия"
+                        className={`${btn} px-0 w-11 ${more ? 'bg-gray-100' : 'bg-white'} border-gray-200 text-gray-600`}>⋯</button>
+                    </div>
+                  </div>
+
+                  {more && (
+                    <div className="grid grid-cols-2 gap-2 mt-2">
+                      <button onClick={() => { setCardMore(null); setInventoryProp(p) }} className={`${btn} bg-amber-50 border-amber-200 text-amber-800`}>🛋️ Инвентар</button>
+                      <button onClick={() => { setCardMore(null); setUtilityProp(p) }} className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>📊 Консумация</button>
+                      <button onClick={() => { setCardMore(null); setKnowledgeProp(p) }} className={`${btn} bg-yellow-50 border-yellow-200 text-yellow-800`}>💡 За AI</button>
+                      {p.published ? (
+                        <a href={`/obiava/${orgId}-${p.id}`} target="_blank" rel="noreferrer"
+                          className={`${btn} bg-white border-gray-200 text-gray-700`}>🌐 Обявата</a>
+                      ) : null}
+                      {!broker && (
+                        delConfirmProp === p.id ? (
+                          <div className="col-span-2 flex gap-2">
+                            <button onClick={() => deleteProperty(p.id)} className={`${btn} flex-1 bg-red-600 border-red-600 text-white`}>Да, изтрий имота</button>
+                            <button onClick={() => setDelConfirmProp(null)} className={`${btn} bg-white border-gray-200 text-gray-600`}>Не</button>
+                          </div>
+                        ) : (
+                          <button onClick={() => setDelConfirmProp(p.id)} className={`${btn} bg-red-50 border-red-200 text-red-700`}>🗑 Изтрий</button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            <div className="flex items-center justify-between bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
+              <span className="font-semibold text-gray-700">Общо (активни)</span>
+              <span className="font-bold text-blue-700 text-base tabular-nums">{fmt(totalRent)} €</span>
+            </div>
+          </div>
+        )
+      })()}
+
+      <div className="bg-white rounded-xl shadow overflow-hidden max-[899px]:hidden">
         {/* Top scrollbar */}
         <div ref={topScrollRef}
           className="overflow-x-auto overflow-y-hidden"
