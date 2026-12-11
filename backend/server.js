@@ -280,6 +280,7 @@ async function main() {
   app.use('/api/onboarding', require('./routes/onboarding')(db));
   app.use('/api/reports',    require('./routes/reports')(db));
   app.use('/api/accounting', require('./routes/accounting')(db));
+  app.use('/api/market-signals', require('./routes/marketSignals')(db));
   app.use('/api/tax-report', require('./routes/taxReport')(db));
   app.use('/api/white-label', require('./routes/whiteLabel')(db));
   app.use('/api/owners', requireCapability('multi_owner'), require('./routes/owners')(db));
@@ -366,6 +367,14 @@ async function main() {
     startInvestmentsCron(orgMain);
   } catch (e) {
     console.error('Failed to start investments cron:', e.message);
+  }
+
+  // ─── Пазарни сигнали (EURIBOR, жилищни кредити, безработица) ─────────────
+  try {
+    const { startMarketSignalsCron } = require('./lib/marketSignals/cron');
+    startMarketSignalsCron(orgMain);
+  } catch (e) {
+    console.error('Failed to start market signals cron:', e.message);
   }
 
   // ─── Daily DB backup cron + email ─────────────────────────────────────────

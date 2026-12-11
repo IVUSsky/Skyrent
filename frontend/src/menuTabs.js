@@ -25,6 +25,7 @@ export const ALL_TABS = [
   { id: 'history',   label: '📈 История',     roles: ['admin'],            tier: 'advanced', group: 'finance', icon: '↗', name: 'История' },
   { id: 'loans',     label: 'Кредити',        roles: ['admin'],            tier: 'advanced', group: 'finance', icon: '⊖', name: 'Кредити' },
   { id: 'integrity', label: '🩺 Интегритет',  roles: ['admin'],            tier: 'advanced', group: 'finance', icon: '◕', name: 'Интегритет' },
+  { id: 'market',      label: '📡 Пазарни сигнали', roles: ['admin'],      tier: 'standard', group: 'finance', icon: '◬', name: 'Пазарни сигнали' },
   { id: 'investments', label: '📈 Инвестиции',   roles: ['admin'],         tier: 'advanced', group: 'finance', icon: '✦', name: 'Инвестиции' },
   { id: 'personal',    label: '💰 Личен бюджет', roles: ['admin'],         tier: 'advanced', group: 'finance', icon: '⬦', name: 'Личен бюджет' },
   { id: 'smart',       label: '⚡ Смарт',        roles: ['admin'],         tier: 'advanced', group: 'system',  icon: '✧', name: 'Смарт' },
@@ -55,7 +56,7 @@ export function groupTabs(tabs) {
 }
 
 // Org-1-only табове: интеграции с лични env ключове (T212, Tuya, личен бюджет)
-export const ORG1_ONLY_TABS = new Set(['investments', 'smart', 'personal', 'access_chips'])
+export const ORG1_ONLY_TABS = new Set(['investments', 'smart', 'personal', 'access_chips', 'market'])
 
 // Лесен режим показва само 'core' + 'system'. Разширен показва всичко.
 export const SIMPLE_TIERS = new Set(['core', 'system'])
