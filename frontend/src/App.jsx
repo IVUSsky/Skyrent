@@ -26,6 +26,7 @@ const List           = lazy(() => import('./components/List'))
 const Dashboard      = lazy(() => import('./components/Dashboard'))
 const InvestorView   = lazy(() => import('./components/InvestorView'))
 const AnnualReport   = lazy(() => import('./components/AnnualReport'))
+const Accounting     = lazy(() => import('./components/Accounting'))
 const Loans          = lazy(() => import('./components/Loans'))
 const History        = lazy(() => import('./components/History'))
 const Import         = lazy(() => import('./components/Import'))
@@ -124,11 +125,17 @@ const PLAN_LABELS = {
   agency: 'Agency', business: 'Agency',
 }
 
+// Тялото на JWT е base64url (- и _ вместо + и /). Обикновеният atob() се
+// чупи на тях и ролята падаше на "broker" при някои потребителски имена.
+function jwtPayload(token) {
+  return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+}
+
 function parseRole() {
   try {
     const token = localStorage.getItem('skyrent_token')
     if (!token) return null
-    const payload = JSON.parse(atob(token.split('.')[1]))
+    const payload = jwtPayload(token)
     return payload.role || 'broker'
   } catch { return 'broker' }
 }
@@ -138,7 +145,7 @@ function parseOrgId() {
   try {
     const token = localStorage.getItem('skyrent_token')
     if (!token) return 1
-    const payload = JSON.parse(atob(token.split('.')[1]))
+    const payload = jwtPayload(token)
     return Number(payload.organization_id) || 1
   } catch { return 1 }
 }
@@ -153,7 +160,7 @@ function parseIsSuper() {
   try {
     const token = localStorage.getItem('skyrent_token')
     if (!token) return false
-    return !!JSON.parse(atob(token.split('.')[1])).is_superadmin
+    return !!jwtPayload(token).is_superadmin
   } catch { return false }
 }
 
@@ -265,7 +272,8 @@ export default function App() {
         catch { setHiddenMenus([]) }
       })
       .catch(() => {})
-    // план на org-а → план-гейтинг на менютата
+    // план на org-а → план-гейтинг на менютата (счетоводителят няма достъп до абонамента)
+    if (role === 'accountant') return
     apiFetch(`${API}/api/billing`).then(r => r.json())
       .then(b => { setOrgPlan(b?.plan || null); setOrgPlatform(!!b?.platform); setOrgCaps(Array.isArray(b?.capabilities) ? b.capabilities : null) })
       .catch(() => {})
@@ -286,7 +294,7 @@ export default function App() {
   }, [])
 
   const refreshLearningCount = () => {
-    if (!authenticated || role === 'tenant') return
+    if (!authenticated || role === 'tenant' || role === 'accountant') return
     apiFetch(`${API}/api/chat-learning/pending-count`)
       .then(r => r.json())
       .then(d => setLearningCount(Number(d?.count) || 0))
@@ -295,7 +303,7 @@ export default function App() {
 
   useEffect(() => {
     refreshLearningCount()
-    if (!authenticated || role === 'tenant') return
+    if (!authenticated || role === 'tenant' || role === 'accountant') return
     const id = setInterval(refreshLearningCount, 5 * 60 * 1000)
     return () => clearInterval(id)
   }, [authenticated, role])
@@ -315,7 +323,7 @@ export default function App() {
     }
     setSessionExpired(false)
     setAuthenticated(true)
-    setActiveTab(data?.role === 'admin' ? 'dashboard' : 'contracts')
+    setActiveTab(data?.role === 'admin' ? 'dashboard' : data?.role === 'accountant' ? 'invoices' : 'contracts')
   }
 
   const handleLogout = () => {
@@ -399,7 +407,7 @@ export default function App() {
       && planAllowsTier(orgPlan, orgPlatform, t.tier)        // план-гейтинг (starter без advanced)
       && planAllowsCapability(orgCaps, orgPlatform, t)        // capability-гейтинг (план без функцията)
       && (t.tier === 'system' || !hiddenMenus.includes(t.id)) // собственик-скрити (без системните)
-      && (uiMode === 'advanced' || SIMPLE_TIERS.has(t.tier) || role === 'broker')), // Лесен/Разширен (брокер вижда табовете си винаги)
+      && (uiMode === 'advanced' || SIMPLE_TIERS.has(t.tier) || role === 'broker' || role === 'accountant')), // Лесен/Разширен (брокер и счетоводител виждат табовете си винаги)
     ...(isSuper ? [{ id: 'platform', label: '🛸 Платформа', roles: ['admin'], tier: 'system', group: 'system', icon: '◪', name: 'Платформа' }] : []),
   ]
 
@@ -451,7 +459,8 @@ export default function App() {
           right={<>
             {learningButton}
             {role === 'broker' && <span className="text-[10px] bg-blue-800 text-blue-200 px-2 py-0.5 rounded-full">Брокер</span>}
-            <NotificationBell API={API} basePath="/api/notifications" darkHeader onNavigate={notifyNavigate} />
+            {role === 'accountant' && <span className="text-[10px] bg-emerald-800 text-emerald-100 px-2 py-0.5 rounded-full">Счетоводител</span>}
+            {role !== 'accountant' && <NotificationBell API={API} basePath="/api/notifications" darkHeader onNavigate={notifyNavigate} />}
           </>}
         />
       }
@@ -507,6 +516,7 @@ export default function App() {
             {uiMode === 'simple' ? 'Разширен изглед' : 'Лесен изглед'}
           </button>
           <ThemePicker />
+          {role !== 'accountant' && <>
           <NotificationBell API={API} basePath="/api/notifications" onNavigate={notifyNavigate} />
           <button
             onClick={() => setShowLearning(true)}
@@ -521,7 +531,9 @@ export default function App() {
               </span>
             )}
           </button>
+          </>}
           {role === 'broker' && <span className="text-xs bg-blue-800 text-blue-200 px-2 py-0.5 rounded-full">Брокер</span>}
+          {role === 'accountant' && <span className="text-xs bg-emerald-800 text-emerald-100 px-2 py-0.5 rounded-full">Счетоводител</span>}
         </div>
       }
       header={
@@ -565,6 +577,7 @@ export default function App() {
               {uiMode === 'simple' ? '🔓 Разширен изглед' : '✨ Лесен изглед'}
             </button>
             <ThemePicker />
+            {role !== 'accountant' && <>
             <NotificationBell
               API={API}
               basePath="/api/notifications"
@@ -583,8 +596,10 @@ export default function App() {
                 </span>
               )}
             </button>
+            </>}
             {userName && <span className="text-xs text-slate-400">{userName}</span>}
             {role === 'broker' && <span className="text-xs bg-blue-800 text-blue-200 px-2 py-0.5 rounded-full">Брокер</span>}
+            {role === 'accountant' && <span className="text-xs bg-emerald-800 text-emerald-100 px-2 py-0.5 rounded-full">Счетоводител</span>}
             <button
               onClick={handleLogout}
               className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded hover:bg-white/10 transition-colors"
@@ -605,13 +620,14 @@ export default function App() {
       <AnnouncementBar API={API} />
 
       <main className={`${SHELL_W} py-6`}>
-        {role !== 'tenant' && <Onboarding API={API} tab={validTab} onNavigate={navigateTo} />}
+        {role !== 'tenant' && role !== 'accountant' && <Onboarding API={API} tab={validTab} onNavigate={navigateTo} />}
         {role !== 'tenant' && entityInfo.individual && <TaxSeasonReminder onGoToTax={() => setActiveTab('invoices')} />}
         <ErrorBoundary resetKey={validTab}>
         <Suspense fallback={<TabFallback/>}>
           {validTab === 'dashboard' && <Dashboard API={API} onNavigate={navigateTo} />}
           {validTab === 'investor'  && <InvestorView API={API} />}
           {validTab === 'annual'    && <AnnualReport API={API} />}
+          {validTab === 'accounting' && <Accounting API={API} onNavigate={navigateTo} />}
           {validTab === 'portfolio' && <Portfolio API={API} role={role} />}
           {validTab === 'deeds' && <Deeds API={API} />}
           {validTab === 'owners'    && <Owners API={API} />}

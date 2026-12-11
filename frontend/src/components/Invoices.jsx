@@ -16,6 +16,9 @@ function fmtDate(d) {
 }
 
 export default function Invoices({ API, role }) {
+  // Счетоводителят издава, прави КИ, праща и отбелязва платени — но не трие,
+  // не редактира издадени, не връща пари по Stripe и не пипа настройките.
+  const acct = role === 'accountant'
   const defaultMonth = new Date().toISOString().slice(0, 7)
 
   // Filters & search
@@ -380,7 +383,7 @@ export default function Invoices({ API, role }) {
       </div>
 
       {/* Property settings panel */}
-      <details className="mb-5">
+      <details className={`mb-5 ${acct ? 'hidden' : ''}`}>
         <summary className="cursor-pointer bg-white rounded-xl shadow border border-gray-100 px-5 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 select-none">
           ⚙️ Настройки — кому се издава фактура ({enabledProps.length} активни){auto.enabled ? ' · 🔁 авто на ' + auto.day + '-о число' + (auto.send ? ' + изпращане' : '') : ''}
         </summary>
@@ -522,7 +525,7 @@ export default function Invoices({ API, role }) {
           </div>
 
           {/* Generate all */}
-          {useMonthFilter && enabledProps.length > 0 && (
+          {!acct && useMonthFilter && enabledProps.length > 0 && (
             <button onClick={generateAll}
               className="px-4 py-1.5 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg whitespace-nowrap">
               + Генерирай всички
@@ -769,7 +772,7 @@ export default function Invoices({ API, role }) {
 
                 {more && (
                   <div className="grid grid-cols-2 gap-2 mt-2">
-                    <button onClick={() => { setCardMore(null); openEdit(inv) }} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>✏️ Редактирай</button>
+                    {!acct && <button onClick={() => { setCardMore(null); openEdit(inv) }} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>✏️ Редактирай</button>}
                     {!isCN && (
                       <button onClick={() => { setCardMore(null); setCnModal(inv); setCnForm({ reason: '', notes: '' }) }}
                         className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>КИ</button>
@@ -784,10 +787,10 @@ export default function Invoices({ API, role }) {
                     {!isCN && inv.paid_at && inv.payment_method !== 'stripe' && !inv.bank_tx_id && !inv.manual_payment_id && role !== 'broker' && (
                       <button onClick={() => unmarkPaid(inv)} className={`${btn} bg-gray-50 border-gray-200 text-gray-600`}>✗ Неплатена</button>
                     )}
-                    {!isCN && inv.paid_at && inv.payment_method === 'stripe' && role !== 'broker' && (
+                    {!isCN && inv.paid_at && inv.payment_method === 'stripe' && role !== 'broker' && !acct && (
                       <button onClick={() => refundInvoice(inv)} className={`${btn} bg-orange-50 border-orange-200 text-orange-700`}>↩️ Refund</button>
                     )}
-                    {role !== 'broker' && (
+                    {role !== 'broker' && !acct && (
                       <button onClick={() => deleteInvoice(inv)} className={`${btn} bg-red-50 border-red-200 text-red-600`}>🗑️ Изтрий</button>
                     )}
                   </div>
@@ -889,10 +892,10 @@ export default function Invoices({ API, role }) {
                               {sending === inv.id ? '...' : '📧'}
                             </button>
                           )}
-                          <button onClick={() => openEdit(inv)}
+                          {!acct && <button onClick={() => openEdit(inv)}
                             className="px-2 py-1 text-xs bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded" title="Редактирай">
                             ✏️
-                          </button>
+                          </button>}
                           {kontrolisiEmail && (
                             <button onClick={() => sendKontrolisi(inv)} disabled={sendingKontrolisi === inv.id}
                               className="px-2 py-1 text-xs bg-green-50 border border-green-200 text-green-700 hover:bg-green-100 rounded disabled:opacity-50" title="Изпрати към Kontrolisi">
@@ -918,13 +921,13 @@ export default function Invoices({ API, role }) {
                               ✗
                             </button>
                           )}
-                          {!isCN && inv.paid_at && inv.payment_method === 'stripe' && role !== 'broker' && (
+                          {!isCN && inv.paid_at && inv.payment_method === 'stripe' && role !== 'broker' && !acct && (
                             <button onClick={() => refundInvoice(inv)}
                               className="px-2 py-1 text-xs bg-orange-50 border border-orange-200 text-orange-700 hover:bg-orange-100 rounded" title="Refund на Stripe плащане + КИ">
                               ↩️
                             </button>
                           )}
-                          {role !== 'broker' && (
+                          {role !== 'broker' && !acct && (
                             <button onClick={() => deleteInvoice(inv)}
                               className="px-2 py-1 text-xs bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 rounded" title="Изтрий">
                               🗑️

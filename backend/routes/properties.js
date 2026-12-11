@@ -30,8 +30,10 @@ const uploadPhoto = multer({ storage: photoStorage, limits: { fileSize: 10 * 102
 // управлява описателните данни/обяви/наематели, но не вижда икономиката.
 const BROKER_HIDDEN_FIELDS = ['покупна', 'ремонт', 'ремонт_фактури', 'market_val', 'owner_id'];
 const isBroker = (req) => req.user?.role === 'broker';
+// Счетоводителят също не вижда покупни/пазарни цени и собственика — трябват му
+// само адрес, наемател и данните за фактуриране.
 const stripForBroker = (req, row) => {
-  if (!isBroker(req) || !row) return row;
+  if (!(isBroker(req) || req.user?.role === 'accountant') || !row) return row;
   const r = { ...row };
   for (const k of BROKER_HIDDEN_FIELDS) delete r[k];
   return r;
@@ -118,7 +120,8 @@ module.exports = function(db) {
     // Ремонтни фактури по имот — допълват колоната 'ремонт' в калкулациите
     const reno = renovationByProperty(db);
     const withReno = rows.map(r => ({ ...r, ремонт_фактури: reno[r.id] || 0 }));
-    res.json(isBroker(req) ? withReno.map(r => stripForBroker(req, r)) : withReno);
+    const hideFin = isBroker(req) || req.user?.role === 'accountant';
+    res.json(hideFin ? withReno.map(r => stripForBroker(req, r)) : withReno);
   });
 
   // Обединяване на дубликати: source (премахва се) → target (запазва се).

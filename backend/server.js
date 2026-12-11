@@ -157,6 +157,18 @@ async function main() {
     next();
   });
 
+  // ─── Счетоводител (външен човек) ──────────────────────────────────────────
+  // Фактури: издава/КИ/праща/отбелязва платени; банка и разходи: само преглед
+  // и експорт по фирмените сметки; договори: само четене. Правилата са в
+  // lib/accountantPolicy.js (с тестове). Всеки нов route е затворен по подразбиране.
+  const { accountantAllows } = require('./lib/accountantPolicy');
+  app.use('/api', (req, res, next) => {
+    if (req.user?.role !== 'accountant') return next();
+    const url = req.originalUrl.split('?')[0];
+    if (!accountantAllows(req.method, url)) return res.status(403).json({ error: 'Forbidden — счетоводна роля' });
+    next();
+  });
+
   // ─── Billing enforcement (SaaS Phase 3) ────────────────────────────────────
   // Изтекъл trial / suspended абонамент → 402 за всичко освен billing+auth,
   // за да може клиентът да си избере/поднови план. Org 1 + superadmin exempt.
@@ -267,6 +279,7 @@ async function main() {
   app.use('/api/settings',   require('./routes/settings')(db));
   app.use('/api/onboarding', require('./routes/onboarding')(db));
   app.use('/api/reports',    require('./routes/reports')(db));
+  app.use('/api/accounting', require('./routes/accounting')(db));
   app.use('/api/tax-report', require('./routes/taxReport')(db));
   app.use('/api/white-label', require('./routes/whiteLabel')(db));
   app.use('/api/owners', requireCapability('multi_owner'), require('./routes/owners')(db));

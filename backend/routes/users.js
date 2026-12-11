@@ -11,6 +11,9 @@ module.exports = function(db) {
     next();
   }
 
+  // Ролите, които middleware/auth.js приема — друга стойност заключва потребителя.
+  const VALID_ROLES = ['admin', 'broker', 'tenant', 'accountant'];
+
   // List users (admin only)
   router.get('/', adminOnly, (req, res) => {
     res.json(db.prepare('SELECT id, username, role, name, email, created_at FROM users ORDER BY id').all());
@@ -20,6 +23,7 @@ module.exports = function(db) {
   router.post('/', adminOnly, (req, res) => {
     const { username, password, role, name, email } = req.body;
     if (!username || !password) return res.status(400).json({ error: 'username и password са задължителни' });
+    if (role && !VALID_ROLES.includes(role)) return res.status(400).json({ error: 'Невалидна роля' });
     // Seat лимит по план (наемателите НЕ се броят — те са self-service портал).
     // Org 1 (платформата) е освободена. trial = Pro лимити (3).
     if (db.orgId !== 1 && (role || 'broker') !== 'tenant') {
@@ -46,6 +50,7 @@ module.exports = function(db) {
   // Update user (admin only)
   router.put('/:id', adminOnly, (req, res) => {
     const { role, name, email, password } = req.body;
+    if (!VALID_ROLES.includes(role)) return res.status(400).json({ error: 'Невалидна роля' });
     // AND organization_id — org-admin не може да пипа users на чужда org
     if (password) {
       db.control.prepare('UPDATE users SET role=?, name=?, email=?, password_hash=? WHERE id=? AND organization_id=?')

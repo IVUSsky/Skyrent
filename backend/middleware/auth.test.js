@@ -95,8 +95,8 @@ describe('приемане на токени', () => {
     expect(r.res.statusCode).toBe(401);
   });
 
-  it('пуска и трите валидни роли', () => {
-    for (const role of ['admin', 'broker', 'tenant']) {
+  it('пуска и четирите валидни роли', () => {
+    for (const role of ['admin', 'broker', 'tenant', 'accountant']) {
       expect(call(fullToken({ role })).passed).toBe(true);
     }
   });
