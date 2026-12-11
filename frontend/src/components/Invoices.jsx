@@ -165,7 +165,13 @@ export default function Invoices({ API, role }) {
       body: JSON.stringify({ property_id: prop.id, month: filterMonth }),
     })
       .then(r => r.json())
-      .then(d => { setGenerating(null); d.ok ? (showToast(`Фактура ${d.invoice_number} генерирана`), load()) : showToast('Грешка: ' + d.error, 'error') })
+      .then(d => {
+        setGenerating(null)
+        if (!d.ok) return showToast('Грешка: ' + d.error, 'error')
+        const deps = (d.deposit_invoices || []).filter(x => x.id).map(x => x.invoice_number)
+        showToast(`Фактура ${d.invoice_number} генерирана` + (deps.length ? ` + депозит (вноска) № ${deps.join(', ')}` : ''))
+        load()
+      })
       .catch(e => { setGenerating(null); showToast(e.message, 'error') })
   }
 
@@ -240,6 +246,7 @@ export default function Invoices({ API, role }) {
       const r = await apiFetch(`${API}/api/invoices/auto-monthly/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ month: filterMonth }) }).then(r => r.json())
       if (!r.ok) { showToast(r.error || 'Грешка', 'error'); return }
       let msg = `Издадени ${r.created.length} фактури`
+      if (r.deposits?.length) msg += ` + ${r.deposits.length} за вноски по депозит`
       if (r.sent.length) msg += ` • изпратени ${r.sent.length}`
       if (r.errors.length) msg += ` • грешки ${r.errors.length}`
       showToast(msg, r.errors.length ? 'error' : 'success')

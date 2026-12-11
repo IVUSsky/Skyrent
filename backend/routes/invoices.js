@@ -13,6 +13,7 @@ const { getIssuer, issuerComplete, brandEmailHtml } = require('../lib/branding')
 const { reconcileInvoices } = require('../lib/invoiceReconcile');
 const { amountToWordsBG } = require('../lib/bgWords');
 const { depositSchedule } = require('../lib/depositSchedule');
+const { issueDepositPartsWithRent } = require('../lib/depositAutoIssue');
 
 const FONT_REGULAR = path.join(__dirname, '../fonts/arial.ttf');
 const FONT_BOLD    = path.join(__dirname, '../fonts/arialbd.ttf');
@@ -443,7 +444,9 @@ async function createSimpleInvoice(db, {
 // Ползва се от route POST /generate И от авто-генерирането при активиране на
 // договор. Връща { ok:false, reason } за бизнес-случаи (без имот / без
 // фактуриране / дубликат); хвърля само при неочаквана грешка.
-async function generateRentInvoice(db, { property_id, month, payment_type, notes, tax_event_date, due_date }) {
+// deposit_parts=false — без вноските по депозита (активирането ги издава само,
+// според отметката в диалога).
+async function generateRentInvoice(db, { property_id, month, payment_type, notes, tax_event_date, due_date, deposit_parts = true }) {
   const prop = db.prepare('SELECT * FROM properties WHERE id = ?').get(property_id);
   if (!prop) return { ok: false, reason: 'no_property' };
   if (!prop.invoice_enabled) return { ok: false, reason: 'not_enabled' };
@@ -573,7 +576,16 @@ async function generateRentInvoice(db, { property_id, month, payment_type, notes
     paid = rc.changes.find(c => c.id === r.lastInsertRowid && c.action === 'paid') || null;
   } catch (e) { console.warn('reconcile after rent invoice failed:', e.message); }
 
-  return { ok: true, id: r.lastInsertRowid, invoice_number, filename, addons_total, paid };
+  // Вноската по разсрочен депозит за същия месец излиза заедно с наема —
+  // „с плащането на наема за месец …" по Чл.13. Грешка тук не отменя наема.
+  let deposit_invoices = [];
+  if (deposit_parts) {
+    try {
+      deposit_invoices = await issueDepositPartsWithRent(db, { property_id, month }, { generate: generateDepositInvoice });
+    } catch (e) { console.warn('deposit parts with rent failed:', e.message); }
+  }
+
+  return { ok: true, id: r.lastInsertRowid, invoice_number, filename, addons_total, paid, deposit_invoices };
 }
 
 // Гаранционният депозит по договор за наем не е наем: носи продукт 'депозит',
@@ -851,7 +863,7 @@ module.exports = function(db) {
         const [msg, code] = map[r.reason] || ['Грешка при генериране', 500];
         return res.status(code).json({ error: msg });
       }
-      res.json({ ok: true, id: r.id, invoice_number: r.invoice_number, filename: r.filename, addons_total: r.addons_total });
+      res.json({ ok: true, id: r.id, invoice_number: r.invoice_number, filename: r.filename, addons_total: r.addons_total, deposit_invoices: r.deposit_invoices || [] });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

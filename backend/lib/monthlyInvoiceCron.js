@@ -74,7 +74,7 @@ async function runMonthlyInvoicing(db, opts = {}) {
     send = send || inv.sendInvoiceEmail;
   }
 
-  const result = { month, dry, created: [], skipped: [], sent: [], errors: [] };
+  const result = { month, dry, created: [], skipped: [], sent: [], errors: [], deposits: [] };
   for (const p of billableProperties(db)) {
     try {
       if (dry) {
@@ -89,12 +89,17 @@ async function runMonthlyInvoicing(db, opts = {}) {
       const r = await generate(db, { property_id: p.id, month });
       if (!r.ok) { result.skipped.push({ property_id: p.id, адрес: p.адрес, reason: r.reason || 'неуспешно' }); continue; }
       result.created.push({ property_id: p.id, адрес: p.адрес, наемател: p.наемател, id: r.id, invoice_number: r.invoice_number });
+      // Вноските по депозита за месеца излизат заедно с наема (generateRentInvoice).
+      const deps = (r.deposit_invoices || []).filter(d => d.id);
+      for (const d of deps) result.deposits.push({ property_id: p.id, адрес: p.адрес, id: d.id, invoice_number: d.invoice_number, total: d.total });
 
       if (sendWanted) {
-        const row = db.prepare('SELECT * FROM rent_invoices WHERE id=?').get(r.id);
-        const sr = await send(db, row);
-        if (sr.ok) result.sent.push({ invoice_number: r.invoice_number, to: sr.sent_to });
-        else result.errors.push({ property_id: p.id, invoice_number: r.invoice_number, error: sr.error });
+        for (const one of [{ id: r.id, invoice_number: r.invoice_number }, ...deps]) {
+          const row = db.prepare('SELECT * FROM rent_invoices WHERE id=?').get(one.id);
+          const sr = await send(db, row);
+          if (sr.ok) result.sent.push({ invoice_number: one.invoice_number, to: sr.sent_to });
+          else result.errors.push({ property_id: p.id, invoice_number: one.invoice_number, error: sr.error });
+        }
       }
     } catch (e) {
       result.errors.push({ property_id: p.id, адрес: p.адрес, error: e.message });
@@ -120,7 +125,7 @@ function startMonthlyInvoiceCron({ controlDb, getOrgDb }) {
         const d = dueToday(db);
         if (!d.due) continue;
         const r = await runMonthlyInvoicing(db);
-        console.log(`[monthlyInvoice] org ${o.id}: издадени ${r.created.length}, прескочени ${r.skipped.length}, изпратени ${r.sent.length}, грешки ${r.errors.length}`);
+        console.log(`[monthlyInvoice] org ${o.id}: издадени ${r.created.length} (+${r.deposits.length} депозитни вноски), прескочени ${r.skipped.length}, изпратени ${r.sent.length}, грешки ${r.errors.length}`);
         if (r.errors.length) console.warn('[monthlyInvoice] грешки:', JSON.stringify(r.errors));
       } catch (e) {
         console.error(`[monthlyInvoice] org ${o.id} failed:`, e.message);
