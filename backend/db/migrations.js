@@ -849,6 +849,10 @@ function runTenantMigrations(db) {
   try { db.exec("CREATE INDEX IF NOT EXISTS idx_stripe_payments_invoice ON stripe_payments(invoice_id)"); } catch(_) {}
   console.log('stripe_payments table ready');
 
+  // Пазарни сигнали (lib/marketSignals): таблицата + началните данни от
+  // config/market_signals/*.csv (само липсващите редове).
+  require('../lib/marketSignals/store').ensureMarketTables(db);
+
   // Manual rent payments (cash / other bank account)
   db.exec(`CREATE TABLE IF NOT EXISTS manual_rent_payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

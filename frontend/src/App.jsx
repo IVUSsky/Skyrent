@@ -27,6 +27,7 @@ const Dashboard      = lazy(() => import('./components/Dashboard'))
 const InvestorView   = lazy(() => import('./components/InvestorView'))
 const AnnualReport   = lazy(() => import('./components/AnnualReport'))
 const Accounting     = lazy(() => import('./components/Accounting'))
+const MarketSignals  = lazy(() => import('./components/MarketSignals'))
 const Loans          = lazy(() => import('./components/Loans'))
 const History        = lazy(() => import('./components/History'))
 const Import         = lazy(() => import('./components/Import'))
@@ -628,6 +629,7 @@ export default function App() {
           {validTab === 'investor'  && <InvestorView API={API} />}
           {validTab === 'annual'    && <AnnualReport API={API} />}
           {validTab === 'accounting' && <Accounting API={API} onNavigate={navigateTo} />}
+          {validTab === 'market' && <MarketSignals API={API} />}
           {validTab === 'portfolio' && <Portfolio API={API} role={role} />}
           {validTab === 'deeds' && <Deeds API={API} />}
           {validTab === 'owners'    && <Owners API={API} />}
