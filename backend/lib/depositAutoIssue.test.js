@@ -105,3 +105,30 @@ describe('issueDepositPartsWithRent', () => {
     expect(out[0]).toMatchObject({ skipped: 'error', deposit_part: 2 });
   });
 });
+
+describe('installmentLabel — надписът на вноската във фактурата', () => {
+  const { installmentLabel } = require('./depositSchedule');
+
+  it('при 0 при подписване вноска 3 в базата е втората от две', () => {
+    const c = db.prepare('SELECT * FROM contracts WHERE id=1').get();
+    expect(installmentLabel(c, 2)).toBe('вноска 1 от 2 (с наема за ноември)');
+    expect(installmentLabel(c, 3)).toBe('вноска 2 от 2 (с наема за декември)');
+  });
+
+  it('три вноски с наема — втората от три', () => {
+    const c = db.prepare('SELECT * FROM contracts WHERE id=2').get();
+    expect(installmentLabel(c, 3)).toBe('вноска 2 от 3 (с наема за декември)');
+    expect(installmentLabel(c, 4)).toBe('вноска 3 от 3 (с наема за януари)');
+  });
+
+  it('с част при подписване — тя е първата', () => {
+    const c = { deposit: 900, deposit_at_signing: 300, deposit_months: '[300,300]', start_date: '2026-11-03' };
+    expect(installmentLabel(c, 1)).toBe('вноска 1 от 3 (при подписване)');
+    expect(installmentLabel(c, 2)).toBe('вноска 2 от 3 (с наема за ноември)');
+  });
+
+  it('вноска извън графика → празно', () => {
+    const c = db.prepare('SELECT * FROM contracts WHERE id=1').get();
+    expect(installmentLabel(c, 7)).toBe('');
+  });
+});

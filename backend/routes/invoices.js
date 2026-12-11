@@ -12,7 +12,7 @@ const { vatSummary, vatRows } = require('../lib/vatSummary');
 const { getIssuer, issuerComplete, brandEmailHtml } = require('../lib/branding');
 const { reconcileInvoices } = require('../lib/invoiceReconcile');
 const { amountToWordsBG } = require('../lib/bgWords');
-const { depositSchedule } = require('../lib/depositSchedule');
+const { depositSchedule, installmentLabel } = require('../lib/depositSchedule');
 const { issueDepositPartsWithRent } = require('../lib/depositAutoIssue');
 
 const FONT_REGULAR = path.join(__dirname, '../fonts/arial.ttf');
@@ -637,8 +637,9 @@ async function generateDepositInvoice(db, { property_id, contract_id, amount, wi
 
   // При разсрочване редът казва коя вноска е — иначе три еднакви реда по
   // договора не се различават нито от наемателя, нито от счетоводителя.
-  const PART_LABEL = { 1: '1-ва вноска (при подписване)', 2: '2-ра вноска', 3: '3-та вноска' };
-  const suffix = deposit_part && PART_LABEL[deposit_part] ? ` — ${PART_LABEL[deposit_part]}` : '';
+  // „вноска 2 от 2 (с наема за декември)" — поредна по графика, не номерът в базата.
+  const partText = deposit_part && contract ? installmentLabel(contract, deposit_part) : '';
+  const suffix = partText ? ` — ${partText}` : '';
   const label = (contract?.contract_number
     ? `Гаранционен депозит по договор за наем № ${contract.contract_number}`
     : 'Гаранционен депозит по договор за наем') + suffix;

@@ -236,7 +236,24 @@ function depositClauseEN(contract = {}) {
        + `instalments together with the rent: ${list}.`;
 }
 
+// Надписът на вноската във фактурата: поредна вноска ОТ общо, по графика на
+// договора — „вноска 2 от 2 (с наема за декември)". Номерът в базата
+// (deposit_part) не е пореден: 1 е „при подписване" дори когато там е 0, затова
+// при 0 при подписване първата вноска с наема е deposit_part 2. Отпечатан като
+// „2-ра"/„3-та вноска", той казваше на счетоводителя грешно коя вноска е.
+// Вноска, която я няма в графика (сменен договор) → празно.
+function installmentLabel(contract, part) {
+  const sched = depositSchedule(contract || {});
+  const i = sched.findIndex(s => s.part === Number(part));
+  if (i < 0) return '';
+  const s = sched[i];
+  const when = s.when === 'signing' ? 'при подписване'
+    : s.monthName ? `с наема за ${s.monthName}` : 'с наема';
+  return `вноска ${i + 1} от ${sched.length} (${when})`;
+}
+
 module.exports = {
+  installmentLabel,
   depositSchedule, validateDepositSplit, depositPlaceholders, rentMonth,
   depositClauseBG, depositClauseEN, monthlyParts, splitEvenly,
   PART_AT_SIGNING, PART_RENT_1, PART_RENT_2, MAX_MONTHS, BG_MONTHS,
