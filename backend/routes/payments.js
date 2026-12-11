@@ -3,6 +3,7 @@ const { applyPurchase } = require('../lib/internetService');
 const { getRouterProvider } = require('../lib/routerProvider');
 const { notifyTenant } = require('../lib/notify');
 const { createSimpleInvoice } = require('./invoices');
+const { internetRecipient } = require('../lib/internetInvoiceRecipient');
 const { getOrgDb } = require('../db/db');
 
 // Stripe SDK is lazy-loaded — only initialized if STRIPE_SECRET_KEY is set,
@@ -461,8 +462,7 @@ function webhookHandler(db) {
               try {
                 const claim = db.prepare('UPDATE internet_purchases SET invoice_id=0 WHERE id=? AND invoice_id IS NULL').run(purchaseId);
                 if (claim.changes === 1) {
-                  const user = db.prepare('SELECT name FROM users WHERE id=?').get(acc.user_id);
-                  const prop = db.prepare('SELECT адрес, наемател, invoice_recipient FROM properties WHERE id=?').get(acc.property_id);
+                  const prop = db.prepare('SELECT адрес FROM properties WHERE id=?').get(acc.property_id);
 
                   // Всяко плащане получава своя фактура. За да са различими,
                   // документът описва КУПЕНИЯ ПЕРИОД, а не деня на плащането:
@@ -475,21 +475,19 @@ function webhookHandler(db) {
                   const month      = periodFrom.slice(0, 7);
                   const period     = periodTo ? `${fmtDate(periodFrom)} – ${fmtDate(periodTo)}` : monthLabel(month);
 
-                  // Фирмените данни на получателя стоят в properties.invoice_recipient —
-                  // същият източник, който ползват фактурите за наем. Без тях
-                  // фактурата към фирма излиза само с малкото име на портал-потребителя.
-                  let recipient = {};
-                  try { recipient = JSON.parse(prop?.invoice_recipient || '{}'); } catch {}
-                  const fallback = user?.name || prop?.['наемател'] || '';
+                  // Получателят: „👤 Получател" на имота → договорът (трите имена,
+                  // адрес, ЕГН от личната карта) → името в портала. Без договора
+                  // фактурата излизаше само с малкото име („Марио").
+                  const rcp = internetRecipient(db, { property_id: acc.property_id, user_id: acc.user_id });
 
                   const inv = await createSimpleInvoice(db, {
                     property_id: acc.property_id, month,
                     gross: purchase.amount, payment_type: 'карта',
-                    tenant_name:       fallback,
-                    recipient_name:    recipient.name    || fallback,
-                    recipient_address: recipient.address || '',
-                    recipient_eik:     recipient.eik     || '',
-                    recipient_mol:     recipient.mol     || '',
+                    tenant_name:       rcp.tenant_name,
+                    recipient_name:    rcp.name,
+                    recipient_address: rcp.address,
+                    recipient_eik:     rcp.eik,
+                    recipient_mol:     rcp.mol,
                     product: 'интернет',
                     line_description: `Интернет услуга ${period}` +
                                       (prop?.['адрес'] ? ` — ${prop['адрес']}` : ''),
