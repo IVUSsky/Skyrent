@@ -163,7 +163,7 @@ function requireAuth(req, res, next) {
     payload = jwt.verify(token, JWT_SECRET);
   } catch { return res.status(401).json({ error: 'Invalid token' }); }
 
-  const ROLES = new Set(['admin', 'broker', 'tenant']);
+  const ROLES = new Set(['admin', 'broker', 'tenant', 'accountant']);
   if (payload.stage || !payload.id || !ROLES.has(payload.role)) {
     return res.status(401).json({ error: 'Invalid token' });
   }

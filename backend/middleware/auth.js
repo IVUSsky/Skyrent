@@ -24,7 +24,7 @@ module.exports = function(req, res, next) {
   if (payload.stage) return res.status(401).json({ error: 'Invalid token' });
 
   // Задължителни права. Липсваща роля минаваше `role !== 'tenant'` проверките.
-  const ROLES = new Set(['admin', 'broker', 'tenant']);
+  const ROLES = new Set(['admin', 'broker', 'tenant', 'accountant']);
   if (!payload.id || !ROLES.has(payload.role)) {
     return res.status(401).json({ error: 'Invalid token' });
   }

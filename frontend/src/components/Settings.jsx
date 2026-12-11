@@ -242,6 +242,7 @@ export default function Settings({ API }) {
               admin:   { bg: 'bg-purple-100', fg: 'text-purple-700', label: 'Администратор' },
               broker:  { bg: 'bg-blue-100',   fg: 'text-blue-700',   label: 'Брокер' },
               tenant:  { bg: 'bg-green-100',  fg: 'text-green-700',  label: 'Наемател' },
+              accountant: { bg: 'bg-emerald-100', fg: 'text-emerald-800', label: 'Счетоводител' },
             }[u.role] || { bg: 'bg-gray-100', fg: 'text-gray-700', label: u.role || '—' }
             const changeRole = (newRole) => {
               if (newRole === u.role) return
@@ -250,7 +251,7 @@ export default function Settings({ API }) {
                 body: JSON.stringify({ role: newRole, name: u.name || '', email: u.email || '' }),
               }).then(r => r.json()).then(() => {
                 setUsers(us => us.map(x => x.id === u.id ? { ...x, role: newRole } : x))
-                showToast(`Ролята е променена на "${{admin:'Администратор',broker:'Брокер',tenant:'Наемател'}[newRole] || newRole}"`)
+                showToast(`Ролята е променена на "${{admin:'Администратор',broker:'Брокер',tenant:'Наемател',accountant:'Счетоводител'}[newRole] || newRole}"`)
               })
             }
             return (
@@ -270,6 +271,7 @@ export default function Settings({ API }) {
                   <option value="admin">Администратор</option>
                   <option value="broker">Брокер</option>
                   <option value="tenant">Наемател</option>
+                  <option value="accountant">Счетоводител</option>
                 </select>
                 {u.role !== 'admin' && (
                   <button onClick={() => {
@@ -299,6 +301,7 @@ export default function Settings({ API }) {
               className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
               <option value="broker">Брокер</option>
               <option value="tenant">Наемател</option>
+              <option value="accountant">Счетоводител</option>
               <option value="admin">Администратор</option>
             </select>
             <button disabled={savingUser || !newUser.username || !newUser.password}

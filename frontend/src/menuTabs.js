@@ -7,8 +7,8 @@
 export const ALL_TABS = [
   { id: 'dashboard', label: '🏠 Табло',       roles: ['admin'],            tier: 'core',     group: 'income',  icon: '▦', name: 'Табло' },
   { id: 'tenants',   label: '👥 Наематели',   roles: ['admin'],            tier: 'core',     group: 'assets',  icon: '◉', name: 'Наематели' },
-  { id: 'invoices',  label: '🧾 Фактури',     roles: ['admin'],            tier: 'core',     group: 'income',  icon: '▤', name: 'Фактури' },
-  { id: 'contracts', label: '📋 Договори',    roles: ['admin', 'broker'],  tier: 'core',     group: 'assets',  icon: '▢', name: 'Договори' },
+  { id: 'invoices',  label: '🧾 Фактури',     roles: ['admin', 'accountant'], tier: 'core',     group: 'income',  icon: '▤', name: 'Фактури' },
+  { id: 'contracts', label: '📋 Договори',    roles: ['admin', 'broker', 'accountant'], tier: 'core',     group: 'assets',  icon: '▢', name: 'Договори' },
   { id: 'expenses',  label: '💸 Разходи',     roles: ['admin'],            tier: 'core',     group: 'income',  icon: '◇', name: 'Разходи' },
   { id: 'portfolio', label: '🏢 Имоти',       roles: ['admin', 'broker'],  tier: 'standard', group: 'assets',  icon: '▣', name: 'Портфейл' },
   { id: 'deeds',     label: '📜 Актове',      roles: ['admin'],            tier: 'standard', group: 'assets',  icon: '▥', name: 'Актове' },
@@ -19,6 +19,7 @@ export const ALL_TABS = [
   { id: 'support',   label: '💬 Разговори',   roles: ['admin'],            tier: 'standard', group: 'system',  icon: '▧', name: 'Разговори' },
   { id: 'contacts',  label: '📇 Контакти',    roles: ['admin'],            tier: 'standard', group: 'system',  icon: '▨', name: 'Контакти' },
   { id: 'import',    label: '📥 Банка',       roles: ['admin'],            tier: 'standard', group: 'income',  icon: '⇄', name: 'Банков импорт', capability: 'bank_import' },
+  { id: 'accounting', label: '🧮 Счетоводство', roles: ['admin', 'accountant'], tier: 'standard', group: 'finance', icon: '⊜', name: 'Счетоводство' },
   { id: 'annual',    label: '📑 Годишен отчет', roles: ['admin'],          tier: 'standard', group: 'finance', icon: '◫', name: 'Годишен отчет', capability: 'bank_import' },
   { id: 'investor',  label: '📊 Анализ',      roles: ['admin'],            tier: 'advanced', group: 'finance', icon: '◧', name: 'Анализ' },
   { id: 'history',   label: '📈 История',     roles: ['admin'],            tier: 'advanced', group: 'finance', icon: '↗', name: 'История' },

@@ -489,7 +489,10 @@ const PLACEHOLDER_HELP = [
   ['{{УСЛОВИЯ}}', 'Допълн. условия'],
 ]
 
-export default function Contracts({ API }) {
+export default function Contracts({ API, role }) {
+  // Счетоводителят вижда договорите САМО за четене — без създаване, промяна,
+  // активиране, изпращане и триене (сървърът отказва записите и сам).
+  const ro = role === 'accountant'
   const [tab, setTab] = useState('list') // list | templates | new
   const [cardMore, setCardMore] = useState(null) // телефон: картата с отворени „⋯“ действия
   const [contracts, setContracts] = useState([])
@@ -687,8 +690,9 @@ export default function Contracts({ API }) {
   const [editSaving, setEditSaving] = useState(false)
   const [internetPlans, setInternetPlans] = useState([])
   useEffect(() => {
+    if (ro) return // плановете трябват само при създаване/редакция
     apiFetch(`${API}/api/internet/plans`).then(r => r.json()).then(d => setInternetPlans(Array.isArray(d) ? d : [])).catch(() => setInternetPlans([]))
-  }, [API])
+  }, [API, ro])
   // Планът за имота: единственият активен план, ограничен до този имот (иначе null)
   const plansFor = (propId) => {
     const pid = Number(propId)
@@ -1155,7 +1159,7 @@ export default function Contracts({ API }) {
           <h2 className="iv-mast-title">Договори</h2>
         </div>
         <div className="flex flex-wrap gap-2">
-          {[['list','📁 Архив'],['new','+ Нов договор'],['upload','📎 Качи съществуващ'],['templates','📝 Шаблони']].map(([t,l]) => (
+          {[['list','📁 Архив'],['new','+ Нов договор'],['upload','📎 Качи съществуващ'],['templates','📝 Шаблони']].filter(([t]) => !ro || t === 'list').map(([t,l]) => (
             <button key={t} onClick={() => setTab(t)}
               className={`px-4 py-2 text-sm font-medium rounded-lg ${tab===t ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'}`}>
               {l}
@@ -1348,7 +1352,7 @@ export default function Contracts({ API }) {
                     </div>
 
                     <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-100">
-                      {c.status === 'draft' && (
+                      {!ro && c.status === 'draft' && (
                         <button onClick={() => activateContract(c)} className={`${btn} flex-1 bg-green-50 border-green-300 text-green-700`}>
                           ✅ Активирай
                         </button>
@@ -1358,8 +1362,8 @@ export default function Contracts({ API }) {
                         className={`${btn} ${c.status === 'draft' ? '' : 'flex-1'} bg-white border-gray-200 text-gray-700`}>
                         {c.status === 'draft' ? '📄' : '📄 Договор'}
                       </button>
-                      {c.status !== 'draft' && (
-                        <button onClick={() => openSigned(c)}
+                      {c.status !== 'draft' && (!ro || c.signed_pdf_path) && (
+                        <button onClick={() => ro ? openFile(`${API}/api/contracts/${c.id}/signed/pdf`) : openSigned(c)}
                           className={`${btn} ${c.signed_pdf_path ? 'bg-green-50 border-green-200 text-green-700' : 'bg-amber-50 border-amber-200 text-amber-700'}`}
                           title={c.signed_pdf_path ? 'Подписан екземпляр' : 'Качи подписан екземпляр'} aria-label="Подписан екземпляр">
                           ✍️
@@ -1376,23 +1380,24 @@ export default function Contracts({ API }) {
 
                     {more && (
                       <div className="grid grid-cols-2 gap-2 mt-2">
-                        <button onClick={() => { setCardMore(null); openEdit(c) }} className={`${btn} bg-gray-50 border-gray-200 text-gray-700`}>✏️ Редактирай</button>
-                        {c.status === 'draft' && (
+                        {!ro && <button onClick={() => { setCardMore(null); openEdit(c) }} className={`${btn} bg-gray-50 border-gray-200 text-gray-700`}>✏️ Редактирай</button>}
+                        {!ro && c.status === 'draft' && (
                           <button onClick={() => { setCardMore(null); openSigned(c) }} className={`${btn} bg-amber-50 border-amber-200 text-amber-700`}>✍️ Подписан</button>
                         )}
-                        <button onClick={() => { setCardMore(null); openAnnex(c) }} className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>📎 Анекс</button>
+                        {!ro && <button onClick={() => { setCardMore(null); openAnnex(c) }} className={`${btn} bg-purple-50 border-purple-200 text-purple-700`}>📎 Анекс</button>}
                         {!isNet && (
                           <button onClick={() => openBlob(`${API}/api/contracts/${c.id}/protocol/pdf`)} className={`${btn} bg-amber-50 border-amber-200 text-amber-700`}>📋 Протокол</button>
                         )}
-                        <button onClick={() => regenerate(c)} disabled={regenerating === c.id} className={`${btn} bg-gray-50 border-gray-200 text-gray-600`}>
+                        {!ro && <button onClick={() => regenerate(c)} disabled={regenerating === c.id} className={`${btn} bg-gray-50 border-gray-200 text-gray-600`}>
                           {regenerating === c.id ? '…' : '🔄 Нов PDF'}
-                        </button>
+                        </button>}
                         {c.id_front_path && (
                           <button onClick={() => openBlob(`${API}/api/contracts/id-image/${c.id_front_path}`)} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>🪪 ЛК лице</button>
                         )}
                         {c.id_back_path && (
                           <button onClick={() => openBlob(`${API}/api/contracts/id-image/${c.id_back_path}`)} className={`${btn} bg-blue-50 border-blue-200 text-blue-700`}>🪪 ЛК гръб</button>
                         )}
+                        {!ro && (<>
                         <button disabled={sending === c.id}
                           onClick={() => { if (!c.tenant_email || window.confirm(`Да изпратя договор ${c.contract_number} на ${c.tenant_email}?`)) sendContract(c) }}
                           className={`${btn} bg-orange-50 border-orange-200 text-orange-700`}>
@@ -1415,6 +1420,7 @@ export default function Contracts({ API }) {
                             className={`${btn} bg-emerald-50 border-emerald-300 text-emerald-700`}>↩️ Възстанови</button>
                         )}
                         <button onClick={() => deleteContract(c)} className={`${btn} bg-red-50 border-red-200 text-red-600`}>🗑️ Изтрий</button>
+                        </>)}
                       </div>
                     )}
                   </div>
@@ -1459,7 +1465,8 @@ export default function Contracts({ API }) {
                             <button onClick={() => openFile(`${API}/api/contracts/${c.id}/signed/pdf`)}
                               className="text-green-700 hover:underline" title="Отвори подписания екземпляр">✍️ {fmtDate(c.signed_at)}</button>
                           ) : c.status === 'active' ? (
-                            <button onClick={() => openSigned(c)} className="text-amber-600 hover:underline" title="Качи подписания екземпляр">⚠️ няма</button>
+                            ro ? <span className="text-amber-600">⚠️ няма</span>
+                              : <button onClick={() => openSigned(c)} className="text-amber-600 hover:underline" title="Качи подписания екземпляр">⚠️ няма</button>
                           ) : <span className="text-gray-300">—</span>}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">
@@ -1468,10 +1475,10 @@ export default function Contracts({ API }) {
                               className="px-2 py-1 text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 rounded" title="Договор PDF">📄</button>
                             {kindOf(c) !== 'интернет' && <button onClick={() => apiFetch(`${API}/api/contracts/${c.id}/protocol/pdf`).then(r => r.blob()).then(b => window.open(URL.createObjectURL(b), '_blank'))}
                               className="px-2 py-1 text-xs bg-amber-50 border border-amber-200 text-amber-700 hover:bg-amber-100 rounded" title="Приемо-предавателен протокол PDF">📋</button>}
-                            <button onClick={() => regenerate(c)} disabled={regenerating === c.id}
+                            {!ro && <button onClick={() => regenerate(c)} disabled={regenerating === c.id}
                               title="Генерира PDF-а наново по текущата бланка и данни. Старият файл се заменя."
                               className="px-2 py-1 text-xs bg-gray-50 border border-gray-200 text-gray-600 hover:bg-gray-100 rounded disabled:opacity-40">
-                              {regenerating === c.id ? '…' : '🔄'}</button>
+                              {regenerating === c.id ? '…' : '🔄'}</button>}
                             {c.id_front_path && (
                               <button onClick={() => apiFetch(`${API}/api/contracts/id-image/${c.id_front_path}`).then(r => r.blob()).then(b => window.open(URL.createObjectURL(b), '_blank'))}
                                 className="px-2 py-1 text-xs bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded" title="Лична карта — лице">🪪</button>
@@ -1480,6 +1487,7 @@ export default function Contracts({ API }) {
                               <button onClick={() => apiFetch(`${API}/api/contracts/id-image/${c.id_back_path}`).then(r => r.blob()).then(b => window.open(URL.createObjectURL(b), '_blank'))}
                                 className="px-2 py-1 text-xs bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded" title="Лична карта — гръб">🪪↩</button>
                             )}
+                            {!ro && (<>
                             <button onClick={() => sendContract(c)} disabled={sending===c.id}
                               className="px-2 py-1 text-xs bg-orange-50 border border-orange-200 text-orange-700 hover:bg-orange-100 rounded disabled:opacity-50" title="Изпрати по мейл">
                               {sending===c.id ? '...' : '📧'}
@@ -1521,6 +1529,7 @@ export default function Contracts({ API }) {
                               className="px-2 py-1 text-xs bg-purple-50 border border-purple-200 text-purple-700 hover:bg-purple-100 rounded" title="Анекс">📎</button>
                             <button onClick={() => deleteContract(c)}
                               className="px-2 py-1 text-xs bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 rounded">🗑️</button>
+                            </>)}
                           </div>
                         </td>
                       </tr>
