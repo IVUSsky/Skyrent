@@ -11,13 +11,20 @@ const KIND_BY_TYPE = {
   refund: 'Връщане', payment_refund: 'Връщане', payment_failure_refund: 'Върнат неуспешен дебит',
   adjustment: 'Корекция / спор', stripe_fee: 'Такса Stripe', application_fee: 'Комисиона',
   application_fee_refund: 'Върната комисиона', transfer: 'Трансфер', contribution: 'Дарение',
+  payout_minimum_balance_hold: 'Задържано от Stripe (мин. баланс)',
+  payout_minimum_balance_release: 'Освободено от Stripe (мин. баланс)',
 };
+
+// Stripe задържа малка сума в баланса при всеки превод и я освобождава при
+// следващия. Не са плащания — показват се само в разбивката на превода, където
+// влизат в нетото (иначе сверката с банката не излиза).
+const HOLD_SQL = "COALESCE(t.type, '') NOT IN ('payout_minimum_balance_hold', 'payout_minimum_balance_release')";
 
 const PRODUCT_LABEL = { 'наем': 'Наем', 'депозит': 'Депозит', 'интернет': 'Интернет' };
 
 // Движенията без самите преводи (те са в stripe_payouts).
 function stripePayments(db, from, to) {
-  return describeTxns(db, `substr(t.created_at, 1, 10) >= ? AND substr(t.created_at, 1, 10) <= ?`, [from, to],
+  return describeTxns(db, `substr(t.created_at, 1, 10) >= ? AND substr(t.created_at, 1, 10) <= ? AND ${HOLD_SQL}`, [from, to],
     't.created_at, t.id');
 }
 
@@ -82,7 +89,8 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 function stripePayouts(db, from, to) {
   const payouts = db.prepare(`
     SELECT po.*,
-      (SELECT COUNT(*) FROM stripe_balance_txns t WHERE t.payout_id = po.id) AS n,
+      (SELECT COUNT(*) FROM stripe_balance_txns t WHERE t.payout_id = po.id AND ${HOLD_SQL}) AS n,
+      (SELECT COUNT(*) FROM stripe_balance_txns t WHERE t.payout_id = po.id) AS n_all,
       (SELECT COALESCE(SUM(t.amount), 0) FROM stripe_balance_txns t WHERE t.payout_id = po.id) AS gross,
       (SELECT COALESCE(SUM(t.fee), 0) FROM stripe_balance_txns t WHERE t.payout_id = po.id) AS fee,
       (SELECT COALESCE(SUM(t.net), 0) FROM stripe_balance_txns t WHERE t.payout_id = po.id) AS net
@@ -94,7 +102,7 @@ function stripePayouts(db, from, to) {
     status: p.status, automatic: !!p.automatic, descriptor: p.statement_descriptor || '',
     count: p.n, gross: round2(p.gross), fee: round2(p.fee), net: round2(p.net),
     // Сверено: сумата на нетото на движенията = сумата на превода.
-    reconciled: !!p.linked && p.n > 0 && Math.abs(round2(p.net) - Number(p.amount)) < 0.005,
+    reconciled: !!p.linked && p.n_all > 0 && Math.abs(round2(p.net) - Number(p.amount)) < 0.005,
   }));
 }
 

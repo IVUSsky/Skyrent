@@ -142,6 +142,18 @@ test('изгледът: всяко плащане с фактурата си, п
   expect(stripePayoutLines(db, '2026-12-09', '2026-12-09')).toHaveLength(4);
 });
 
+test('задържането на мин. баланс не е плащане, но влиза в превода', async () => {
+  const at = Math.floor(Date.parse('2026-12-02T08:00:00Z') / 1000);
+  const HOLD = { id: 'txn_hold', type: 'payout_minimum_balance_hold', amount: -500, fee: 0, net: -500, currency: 'eur', created: at, available_on: at, status: 'available', source: null };
+  const REL = { id: 'txn_rel', type: 'payout_minimum_balance_release', amount: 500, fee: 0, net: 500, currency: 'eur', created: at, available_on: at, status: 'available', source: null };
+  const po = { ...PO_1, amount: 49235 + 38265 - 500 };
+  await syncStripe(db, fakeStripe({ txns: [CH_RENT, CH_DEP, HOLD, REL], payouts: [po], byPayout: { po_1: [CH_RENT, CH_DEP, HOLD] } }));
+  expect(stripePayments(db, '2026-12-01', '2026-12-31').map(r => r.id)).toEqual(['txn_rent', 'txn_dep']);
+  expect(stripePayouts(db, '2026-12-01', '2026-12-31')[0]).toMatchObject({ count: 2, net: 870, amount: 870, reconciled: true });
+  const lines = stripePayoutLines(db, '2026-12-09', '2026-12-09');
+  expect(lines.map(r => r.what)).toContain('Задържано от Stripe (мин. баланс)');
+});
+
 test('сверено, когато нетото на движенията = сумата на превода', async () => {
   const po = { ...PO_1, amount: 49235 + 38265 };
   await syncStripe(db, fakeStripe({ txns: [CH_RENT, CH_DEP], payouts: [po], byPayout: { po_1: [CH_RENT, CH_DEP] } }));
