@@ -150,3 +150,60 @@ describe('същото движение от друг формат (PDF ↔ xlsx
     expect(b).toMatchObject({ saved: 1, skipped: 1 });
   });
 });
+
+// 13.12.2026: проверката виждаше току-що записания ред от СЪЩИЯ файл → второто от
+// две еднакви плащания (две кафета, две тегления по 400 в една минута) изчезваше.
+// И: един стар ред „покриваше" колкото нови има — затова повторното качване не
+// можеше да внесе липсващото.
+describe('еднакви плащания и повторно качване', () => {
+  const nyx = (o = {}) => card({ дата: '2026-10-26', сума: 0.8, контрагент: 'NYX*B inkoLTD', scope: 'personal',
+    основание: 'Транзакции с Карти.;ПОС плащане 0.80 EUR NY65P33F NYX*B|inkoLTD Sofia 4260***6423 22.10.202|6 Курс:1.000000', ...o });
+
+  it('две еднакви плащания в един файл → и двете се записват', async () => {
+    const r = await save({ filename: 'move.xlsx', transactions: [nyx(), nyx()], account: { iban: 'BG34' } });
+    expect(r).toMatchObject({ saved: 2, skipped: 0 });
+  });
+
+  it('...и с отбелязан файл от прегледа (source_file) — пак и двете', async () => {
+    const r = await save({ filename: 'move.xlsx', transactions: [nyx({ source_file: '0:move.xlsx' }), nyx({ source_file: '0:move.xlsx' })], account: { iban: 'BG34' } });
+    expect(r).toMatchObject({ saved: 2, skipped: 0 });
+  });
+
+  it('старият импорт има едното, файлът — двете → внася се само липсващото', async () => {
+    await save({ filename: 'old.xlsx', transactions: [nyx()], account: { iban: 'BG34' } });
+    const r = await save({ filename: 'move.xlsx', transactions: [nyx(), nyx()], account: { iban: 'BG34' } });
+    expect(r).toMatchObject({ saved: 1, skipped: 1 });
+    const again = await save({ filename: 'move.xlsx', transactions: [nyx(), nyx()], account: { iban: 'BG34' } });
+    expect(again).toMatchObject({ saved: 0, skipped: 2 });
+  });
+
+  it('същият файл, избран два пъти в едно качване → един път', async () => {
+    const r = await save({ filename: 'move.xlsx, move.xlsx', transactions: [nyx({ source_file: '0:move.xlsx' }), nyx({ source_file: '1:move.xlsx' })], account: { iban: 'BG34' } });
+    expect(r).toMatchObject({ saved: 1, skipped: 1 });
+  });
+
+  it('точно същата дата и сума, но друга сметка → не е дубликат', async () => {
+    await save({ filename: 'lichna.pdf', transactions: [card({ дата: '2026-05-12', operation: 'Кт', сума: 26689.44, контрагент: '' })], account: { iban: 'BG34' } });
+    const r = await save({ filename: 'firma.pdf', transactions: [card({ дата: '2026-05-12', operation: 'Кт', сума: 26689.44, контрагент: '' })], account: { iban: 'BG75' } });
+    expect(r).toMatchObject({ saved: 1, skipped: 0 });
+  });
+});
+
+describe('авторизация + окончателен ред при импорт', () => {
+  const AUTH = card({ дата: '2026-09-12', вальор: '2026-09-14', сума: 2108, контрагент: '', scope: 'personal',
+    основание: 'Авторизация: ЛЕА ИВОВА ЛАЗАРОВА - УЧЕБНА ТАКСА ЗА 1ВИ СРОК 2026 Г. - 2027|Получател: АМЕРИКАНСКИ КОЛЕЖ' });
+  const FINAL = card({ дата: '2026-09-12', вальор: '2026-09-12', сума: 2108, контрагент: 'АМЕРИКАНСКИ КОЛЕЖ В СОФИЯ', scope: 'personal',
+    основание: ';ЛЕА ИВОВА ЛАЗАРОВА - УЧЕБНА ТАКСА ЗА 1ВИ СРОК 2026 Г. - 2027|ПОЛУЧАТЕЛ: АМЕРИКАНСКИ КОЛЕЖ В СОФИЯ' });
+
+  it('и двата в един файл → записва се един ред (окончателният)', async () => {
+    const r = await save({ filename: 'move.xlsx', transactions: [AUTH, FINAL], account: { iban: 'BG34' } });
+    expect(r).toMatchObject({ saved: 1, skipped: 1 });
+    expect(db.prepare('SELECT основание FROM transactions').get().основание).toMatch(/^;ЛЕА/);
+  });
+
+  it('старият импорт има авторизацията, качваме файла отново → нищо ново', async () => {
+    await save({ filename: 'old.xlsx', transactions: [AUTH], account: { iban: 'BG34' } });
+    const r = await save({ filename: 'move.xlsx', transactions: [AUTH, FINAL], account: { iban: 'BG34' } });
+    expect(r).toMatchObject({ saved: 0, skipped: 2 });
+  });
+});

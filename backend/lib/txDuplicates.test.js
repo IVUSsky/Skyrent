@@ -1,4 +1,4 @@
-const { sameCounterparty, findDuplicatePairs, dedupeAcrossImports, cardKey, sameMovementShifted } = require('./txDuplicates');
+const { sameCounterparty, findDuplicatePairs, dedupeAcrossImports, cardKey, sameMovementShifted, isAuthorization, authTwins } = require('./txDuplicates');
 
 describe('един и същ платец', () => {
   it('различен регистър на кирилица (двата експорта на ProBanking)', () => {
@@ -183,5 +183,38 @@ describe('същото движение от друг формат (провер
     expect(sameMovementShifted(
       row('2026-09-25', 'ПОГАСЯВАНЕ НА КРЕДИТ;ПОГАСЯВАНЕ ЛИХВА - 902-1212686/22.03.24'),
       row('2026-09-20', 'ПОГАСЯВАНЕ ЛИХВА - 902-1212686/22.03.24'))).toBe(false);
+  });
+});
+
+// xlsx пази „Авторизация: …" и след осчетоводяването → два реда за едно плащане.
+describe('авторизация + окончателен ред в един файл', () => {
+  const AUTH = { дата: '2026-09-12', вальор: '2026-09-14', operation: 'Дт', сума: 2108, currency: 'EUR', контрагент: '',
+    основание: 'Авторизация: ЛЕА ИВОВА ЛАЗАРОВА - УЧЕБНА ТАКСА ЗА 1ВИ СРОК 2026 Г. - 2027|Получател: АМЕРИКАНСКИ КОЛЕЖ' };
+  const FINAL = { дата: '2026-09-12', вальор: '2026-09-12', operation: 'Дт', сума: 2108, currency: 'EUR', контрагент: 'АМЕРИКАНСКИ КОЛЕЖ В СОФИЯ',
+    основание: ';ЛЕА ИВОВА ЛАЗАРОВА - УЧЕБНА ТАКСА ЗА 1ВИ СРОК 2026 Г. - 2027|ПОЛУЧАТЕЛ: АМЕРИКАНСКИ КОЛЕЖ В СОФИЯ' };
+  const PENDING = { дата: '2026-12-11', operation: 'Дт', сума: 2, currency: 'EUR', контрагент: '',
+    основание: 'Авторизация:  ПОС Плащане 2.00 EUR GELATO CLOUD  SOFIYA BG Karta ***6423 11.12.2026 10:22:14' };
+
+  it('разпознава авторизацията', () => {
+    expect(isAuthorization(AUTH.основание)).toBe(true);
+    expect(isAuthorization('Отмяна на авторизация:  ПОС Плащане 0.20 EUR')).toBe(false);
+    expect(isAuthorization(FINAL.основание)).toBe(false);
+  });
+
+  it('авторизация с окончателен ред в същия файл → само авторизацията се пропуска', () => {
+    const a = { ...AUTH }, f = { ...FINAL };
+    expect([...authTwins([a, f])]).toEqual([a]);
+  });
+
+  it('чакаща авторизация без окончателен ред → остава', () => {
+    expect(authTwins([{ ...PENDING }, { ...FINAL }]).size).toBe(0);
+  });
+
+  it('в различни файлове → не са двойка тук (сравнява ги проверката между файловете)', () => {
+    expect(authTwins([{ ...AUTH, source_file: '0:a.xlsx' }, { ...FINAL, source_file: '1:b.xlsx' }]).size).toBe(0);
+  });
+
+  it('авторизацията от стар импорт ↔ окончателният превод 2 дни по-късно → същото движение', () => {
+    expect(sameMovementShifted({ ...AUTH, дата: '2026-09-12' }, { ...FINAL, дата: '2026-09-14' })).toBe(true);
   });
 });

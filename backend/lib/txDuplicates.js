@@ -134,12 +134,46 @@ function sameMovementShifted(a, b) {
   const ka = cardKey(a.основание), kb = cardKey(b.основание);
   if (ka || kb) return !!ka && ka === kb;
   if (dd > 3) return false;
-  const oa = squash(a.основание), ob = squash(b.основание);
+  const oa = squash(stripAuth(a.основание)), ob = squash(stripAuth(b.основание));
   if (oa === ob) return dd === 0 && looseSameCounterparty(a.контрагент, b.контрагент);
   const [short, long] = oa.length <= ob.length ? [oa, ob] : [ob, oa];
   if (short.length < 8 || !long.includes(short)) return false;
   return looseSameCounterparty(a.контрагент, b.контрагент);
 }
 
+// ── Авторизация + окончателният ред в ЕДИН файл ──────────────────────────
+// xlsx експортът („Движения по сметки") пази „Авторизация: …" и след като
+// плащането е осчетоводено — тогава във файла има два реда за едно плащане (напр.
+// учебна такса 2 108 € на 12.09.2026). Чакащите авторизации (без окончателен
+// ред) са реални и остават. Иначе еднаквите редове в един файл са различни
+// плащания и НЕ се сравняват помежду си.
+const AUTH_RE = /^\s*авторизация\s*:\s*/i;
+function stripAuth(основание) { return String(основание || '').replace(AUTH_RE, ''); }
+function isAuthorization(основание) { return AUTH_RE.test(String(основание || '')); }
+const sameDayRows = (a, b) => [a.дата, a.вальор].filter(Boolean).some(d => d === b.дата || d === b.вальор);
+
+// → Set от авторизациите, чийто окончателен ред е в същия файл (source_file;
+// без него — всички редове са един файл). Всеки окончателен ред покрива една.
+function authTwins(txs) {
+  const out = new Set();
+  const groups = new Map();
+  for (const t of txs || []) {
+    const k = t.source_file ?? '';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  for (const g of groups.values()) {
+    const finals = g.filter(t => !isAuthorization(t.основание));
+    const used = new Set();
+    for (const a of g.filter(t => isAuthorization(t.основание))) {
+      const f = finals.find(t => !used.has(t) && t.operation === a.operation &&
+        Math.abs(toEur(t.сума, t.currency) - toEur(a.сума, a.currency)) < 0.05 &&
+        ((sameDayRows(a, t) && sameCounterparty(a.контрагент, t.контрагент)) || sameMovementShifted(t, a)));
+      if (f) { used.add(f); out.add(a); }
+    }
+  }
+  return out;
+}
+
 module.exports = { sameCounterparty, findDuplicatePairs, richness, toEur, dedupeAcrossImports,
-  cardKey, sameMovementShifted, looseSameCounterparty };
+  cardKey, sameMovementShifted, looseSameCounterparty, isAuthorization, authTwins };

@@ -1,7 +1,7 @@
 const express = require('express');
 const { matchTenant } = require('../lib/tenantNameMatch');
 const { rentMonthFromReason } = require('../lib/rentMonth');
-const { sameCounterparty, findDuplicatePairs, sameMovementShifted } = require('../lib/txDuplicates');
+const { sameCounterparty, findDuplicatePairs, sameMovementShifted, authTwins } = require('../lib/txDuplicates');
 const { reconcileInvoices } = require('../lib/invoiceReconcile');
 const { orgContext } = require('../db/db');
 const multer = require('multer');
@@ -25,20 +25,27 @@ module.exports = function(db) {
   // вече заведени движения втори път. Затова xlsx редът пази и вальора си, а
   // проверката търси съвпадение по коя да е от двете дати, в двете посоки.
   const DEDUP_SQL =
-    `SELECT id, контрагент, property_id FROM transactions
-       WHERE (дата=? OR вальор=?) AND operation=?
-         AND ABS((CASE WHEN UPPER(COALESCE(currency,'BGN'))='BGN'
-                       THEN сума/${DEDUP_RATE} ELSE сума END) - ?) < 0.05`;
-  const findDup = (stmt, tx) => {
+    `SELECT t.id, t.контрагент, t.property_id FROM transactions t
+       LEFT JOIN import_sessions s ON s.id = t.session_id
+      WHERE (t.дата=@d OR t.вальор=@d) AND t.operation=@op
+        AND ABS((CASE WHEN UPPER(COALESCE(t.currency,'BGN'))='BGN'
+                      THEN t.сума/${DEDUP_RATE} ELSE t.сума END) - @eur) < 0.05
+        AND (@iban IS NULL OR s.account_iban IS NULL OR s.account_iban = @iban)
+      ORDER BY t.id`;
+  // Точен двойник (същата дата или вальор, посока, сума, контрагент), който още
+  // не е „зает" от друг ред на този импорт. Само в същата сметка.
+  const findDup = (stmt, tx, iban, claimed) => {
     if (!tx.дата) return null;
     const dates = [...new Set([tx.дата, tx.вальор].filter(Boolean))];
+    const eur = toEur(tx.сума, tx.currency);
     for (const d of dates) {
-      const rows = stmt.all(d, d, tx.operation || '', toEur(tx.сума, tx.currency));
-      const hit = rows.find(r => sameCounterparty(r.контрагент, tx.контрагент));
+      const hit = stmt.all({ d, op: tx.operation || '', eur, iban: iban || null })
+        .find(r => !claimed.has(r.id) && sameCounterparty(r.контрагент, tx.контрагент));
       if (hit) return hit;
     }
     return null;
   };
+  const sameDay = (a, b) => [a.дата, a.вальор].filter(Boolean).some(d => d === b.дата || d === b.вальор);
   // Същото движение от ДРУГ формат на извлечението (PDF ↔ xlsx): датата е
   // изместена с до 7 дни и текстът е срязан другояче, вальор може да няма — виж
   // sameMovementShifted (lib/txDuplicates). Само в същата сметка и само срещу
@@ -55,33 +62,57 @@ module.exports = function(db) {
         AND (@iban IS NULL OR s.account_iban IS NULL OR s.account_iban = @iban)`;
   const dayNum = d => Date.parse(String(d || '').slice(0, 10)) / 864e5;
   const closest = (tx) => (a, b) => Math.abs(dayNum(a.дата) - dayNum(tx.дата)) - Math.abs(dayNum(b.дата) - dayNum(tx.дата));
-  // Един импорт (преглед или запис) = един dupFinder.
-  //  claimExact(txs) — преди всичко: точните двойници се заемат първи;
-  //  find(tx, {iban, sessionId}) — точен или изместен двойник (или null);
-  //  remember(tx, iban) — редът е приет → по-късен ред от ДРУГ файл може да е негов двойник.
+  // Един импорт (преглед или запис) = един dupFinder. Правила:
+  //  • два еднакви реда в ЕДИН файл са две реални плащания (две кафета, две
+  //    тегления в една минута) — не се сравняват помежду си. До 13.12.2026
+  //    вторият се пропускаше, защото проверката виждаше току-що записания първи:
+  //    така липсваха 4 × 0,50 → 1 (01.08), 2 × 0,80 → 1 и две тегления по 400 → 1 (23.10).
+  //    Изключение: „Авторизация: …" + окончателният ред на същото плащане в един
+  //    файл (xlsx пази и двата) → авторизацията се пропуска (lib/txDuplicates authTwins);
+  //  • всеки вече записан ред покрива най-много ЕДИН нов (claimed) — старият
+  //    импорт има едното от двете еднакви плащания → новият внася само другото;
+  //  • само в същата сметка (import_sessions.account_iban).
+  //  claimExact(txs, ibanOf) — ПРЕДИ записа, срещу базата отпреди импорта:
+  //    точните двойници (същата дата/вальор) се заемат първи;
+  //  find(tx, {iban, sessionId}) — заетият точен, изместен от базата (друг импорт)
+  //    или двойник от ДРУГ файл на този импорт; иначе null;
+  //  remember(tx, iban, id) — редът е приет.
   const makeDupFinder = () => {
     const dupCheck = db.prepare(DEDUP_SQL);
     const shiftCheck = db.prepare(SHIFT_SQL);
     const claimed = new Set();
+    const exactOf = new Map();
+    let authSkip = new Set();
     const batch = [];
     return {
-      claimExact(txs) { for (const tx of txs) { const h = findDup(dupCheck, tx); if (h) claimed.add(h.id); } },
+      claimExact(txs, ibanOf = () => null) {
+        // авторизация с окончателния си ред в същия файл → пропуска се и не заема
+        // ред от базата (той е за окончателния)
+        authSkip = authTwins(txs);
+        for (const tx of txs) {
+          if (authSkip.has(tx)) continue;
+          const h = findDup(dupCheck, tx, ibanOf(tx), claimed);
+          if (h) { claimed.add(h.id); exactOf.set(tx, h); }
+        }
+      },
       find(tx, { iban = null, sessionId = null } = {}) {
-        const exact = findDup(dupCheck, tx);
+        if (authSkip.has(tx)) return { id: null, контрагент: '', batch: true };
+        const exact = exactOf.get(tx);
         if (exact) return exact;
         if (!tx.дата) return null;
         const eur = toEur(tx.сума, tx.currency);
         const fromDb = shiftCheck.all({ op: tx.operation || '', sid: sessionId ?? -1, d: String(tx.дата).slice(0, 10), eur, iban: iban || null })
           .filter(r => !claimed.has(r.id) && sameMovementShifted(r, tx)).sort(closest(tx))[0];
         if (fromDb) { claimed.add(fromDb.id); return fromDb; }
-        const fromBatch = batch.filter(b => !b.claimed && b.file && tx.source_file && b.file !== tx.source_file &&
+        const fromBatch = batch.filter(b => !b.claimed && b.file != null && tx.source_file != null && b.file !== tx.source_file &&
             (!iban || !b.iban || b.iban === iban) && b.tx.operation === tx.operation &&
-            Math.abs(toEur(b.tx.сума, b.tx.currency) - eur) < 0.05 && sameMovementShifted(b.tx, tx))
+            Math.abs(toEur(b.tx.сума, b.tx.currency) - eur) < 0.05 &&
+            ((sameDay(b.tx, tx) && sameCounterparty(b.tx.контрагент, tx.контрагент)) || sameMovementShifted(b.tx, tx)))
           .sort((a, b) => closest(tx)(a.tx, b.tx))[0];
         if (fromBatch) { fromBatch.claimed = true; return { id: fromBatch.id ?? null, контрагент: fromBatch.tx.контрагент, batch: true }; }
         return null;
       },
-      remember(tx, iban, id) { batch.push({ tx, iban: iban || null, file: tx.source_file || null, id }); },
+      remember(tx, iban, id) { batch.push({ tx, iban: iban || null, file: tx.source_file ?? null, id }); },
     };
   };
 
@@ -491,7 +522,7 @@ module.exports = function(db) {
       let { transactions, unknownTenants, accountIban, accountScope, accountKnown,
             openingBalance, closingBalance, accountCurrency, periodFrom, periodTo } = parsed;
       const dups = makeDupFinder();
-      dups.claimExact(transactions);
+      dups.claimExact(transactions, () => accountIban);
       transactions = transactions.map(tx => ({
         ...tx,
         is_duplicate: !!dups.find(tx, { iban: accountIban })
@@ -523,11 +554,11 @@ module.exports = function(db) {
       const errors    = [];
       const accounts  = []; // { iban, scope, known }
 
-      for (const file of req.files) {
+      for (const [fi, file] of req.files.entries()) {
         try {
           const { transactions, unknownTenants, accountIban, accountScope, accountKnown,
                   openingBalance, closingBalance, accountCurrency, periodFrom, periodTo } = await parseFile(file, normMap, rules, tenants);
-          allTx      = allTx.concat(transactions.map(t => ({ ...t, source_file: file.originalname })));
+          allTx      = allTx.concat(transactions.map(t => ({ ...t, source_file: `${fi}:${file.originalname}` })));
           allUnknown = allUnknown.concat(unknownTenants.filter(u => !allUnknown.some(x => x.контрагент === u.контрагент)));
           if (accountIban) {
             const info = { iban: accountIban, scope: accountScope, known: accountKnown,
@@ -550,7 +581,7 @@ module.exports = function(db) {
       allTx.sort((a, b) => (a.дата || '').localeCompare(b.дата || ''));
 
       const dups = makeDupFinder();
-      dups.claimExact(allTx);
+      dups.claimExact(allTx, tx => tx.account_iban);
       allTx = allTx.map(tx => {
         const is_duplicate = !!dups.find(tx, { iban: tx.account_iban });
         if (!is_duplicate) dups.remember(tx, tx.account_iban);
@@ -599,7 +630,7 @@ module.exports = function(db) {
 
       // Проверка за дубликат (валутно-осъзната, точна + изместена — виж makeDupFinder горе)
       const dups = makeDupFinder();
-      dups.claimExact(transactions);
+      dups.claimExact(transactions, tx => accountFor(tx.account_iban || account?.iban || '')?.iban || null);
 
       const upsertCP = db.prepare(`
         INSERT INTO counterparties (name, iban, bic, currency)
