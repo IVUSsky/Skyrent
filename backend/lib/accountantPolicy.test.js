@@ -26,6 +26,9 @@ describe('счетоводител — разрешено', () => {
     ['POST', '/api/accounting/stripe/sync'],
     ['GET', '/api/accounting/stripe'],
     ['GET', '/api/accounting/stripe-payouts.csv'],
+    ['GET', '/api/vat/overview'],
+    ['GET', '/api/vat/period/202611'],
+    ['POST', '/api/vat/upload'],
     ['POST', '/api/auth/login'],
     ['POST', '/api/auth/change-password'],
   ])('%s %s', (m, u) => expect(accountantAllows(m, u)).toBe(true));
@@ -57,6 +60,9 @@ describe('счетоводител — забранено', () => {
     ['GET', '/api/contracts/id-image/abc.jpg'],
     ['GET', '/api/properties/inquiries'],
     ['POST', '/api/invoices/12/credit-note/x'],
+    ['DELETE', '/api/vat/period/202611'],
+    ['POST', '/api/vat/upload/x'],
+    ['GET', '/api/vatX'],
   ])('%s %s', (m, u) => expect(accountantAllows(m, u)).toBe(false));
 });
 
