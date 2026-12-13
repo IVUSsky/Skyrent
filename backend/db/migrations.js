@@ -878,6 +878,10 @@ function runTenantMigrations(db) {
   // истината е в Stripe; синхронизацията го презаписва. Датите са софийско време.
   require('../lib/stripeSync').ensureStripeTables(db);
 
+  // Качените от портала на НАП файлове по ДДС (DEKLAR/PRODAGBI/POKUPKI/VIES) —
+  // по един ред на месец; сверката със Skyrent е в routes/vat.js.
+  require('../lib/vatStore').ensureVatTables(db);
+
   // Manual rent payments (cash / other bank account)
   db.exec(`CREATE TABLE IF NOT EXISTS manual_rent_payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

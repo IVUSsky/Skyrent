@@ -16,7 +16,7 @@
 // Само четене (GET/HEAD) под тези префикси.
 const READ_PREFIXES = [
   '/api/invoices', '/api/contracts', '/api/properties', '/api/settings',
-  '/api/accounting', '/api/announcements',
+  '/api/accounting', '/api/announcements', '/api/vat',
 ];
 
 // Четене, което НЕ му трябва, макар да е под разрешен префикс: снимките на
@@ -39,6 +39,8 @@ const WRITE_RULES = [
   ['POST', /^\/api\/announcements\/\d+\/(dismiss|interest)$/],
   // Обновяване на огледалото от Stripe — чете оттам, пише само локалния кеш.
   ['POST', /^\/api\/accounting\/stripe\/sync$/],
+  // Качва файловете по ДДС, свалени от портала на НАП (махането е само за админа).
+  ['POST', /^\/api\/vat\/upload$/],
 ];
 
 const under = (url, p) => url === p || url.startsWith(p + '/');
