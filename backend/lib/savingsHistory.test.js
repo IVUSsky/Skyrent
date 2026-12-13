@@ -115,3 +115,39 @@ describe('от базата', () => {
     db.close();
   });
 });
+
+describe('висящи и проверката срещу извлечението', () => {
+  it('крайното салдо без висящите → началното и крайното съвпадат, историята е доказана', () => {
+    const db = new Database(':memory:');
+    const log = console.log; console.log = () => {};
+    try { runTenantMigrations(db); } finally { console.log = log; }
+    const IB = 'BG34PRCB92301040957901';
+    const ses = db.prepare(`INSERT INTO import_sessions (filename, tx_count, account_iban, account_scope, account_currency,
+        opening_balance, closing_balance, period_from, period_to, month_from) VALUES (?, 0, ?, 'personal', 'EUR', ?, ?, ?, ?, ?)`);
+    const tx = db.prepare(`INSERT INTO transactions (session_id, дата, operation, сума, currency, контрагент, основание, месец)
+        VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?)`);
+    const xlsx = ses.run('move.xlsx', IB, null, null, null, null, '2026-09').lastInsertRowid;
+    tx.run(xlsx, '2026-10-05', 'Кт', 10000, 'ИНФИНИТА ООД', 'ЗАПЛАТА', '2026-10');
+    tx.run(xlsx, '2026-11-20', 'Дт', 2000, 'МАГАЗИН', 'ПОКУПКА', '2026-11');
+    const auth = tx.run(xlsx, '2026-12-12', 'Дт', 89.55, 'LIDL', 'Авторизация: ПОС Плащане 89.55', '2026-12').lastInsertRowid;
+    // извлечение 01.09–13.12: 1 000 + 10 000 − 2 000 = 9 000 (авторизацията я няма)
+    const pdf = ses.run('statement.pdf', IB, 1000, 9000, '2026-09-01', '2026-12-13', '2026-09').lastInsertRowid;
+
+    const run = () => {
+      const balances = computeAccountBalances(db, NOW);
+      return { balances, h: savingsHistory(db, { balances, savings: buildSavings({ balances, now: NOW }), now: NOW, months: 3 }) };
+    };
+    let { balances, h } = run();
+    expect(balances.акаунти[0].balance).toBe(9000);                 // без списъка — надценено
+    expect(h.проверки[0].проверки.find(c => c.дата === '2026-08-31').разлика).toBe(89.55);  // изчисленото е с 89,55 по-високо — като +54,40 на фирмената
+    expect(h.доказано_от).toBe('2026-12-13');
+
+    db.prepare('UPDATE import_sessions SET pending_json = ? WHERE id = ?').run(JSON.stringify([auth]), pdf);
+    ({ balances, h } = run());
+    expect(balances.акаунти[0].balance).toBe(8910.45);
+    expect(h.проверки[0].проверки.every(c => c.разлика === 0)).toBe(true);
+    expect(h.доказано_от).toBe('2026-08-31');
+    expect(h.месеци.map(m => m.сума)).toEqual([1000, 11000, 9000, 8910.45]);
+    db.close();
+  });
+});

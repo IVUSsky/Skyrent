@@ -59,6 +59,7 @@ function buildSavings({ balances, wealth, items = [], exclude = [], properties =
       сума: a.balance == null ? null : r2(a.balance),
       към_дата: a.as_of || a.opening_as_of || null,
       източник: a.opening_source === 'statement_closing' ? 'извлечение' : a.opening_source === 'manual' ? 'ръчно салдо' : 'изчислено',
+      висящи: a.висящи || null, // неосчетоводени към извлечението — вече извадени от сумата
       включен: !ex.has(key) && a.balance != null,
     });
   }

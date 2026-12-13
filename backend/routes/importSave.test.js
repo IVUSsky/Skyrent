@@ -207,3 +207,65 @@ describe('авторизация + окончателен ред при импо
     expect(r).toMatchObject({ saved: 0, skipped: 2 });
   });
 });
+
+describe('висящи към крайното салдо на извлечението', () => {
+  const { computeAccountBalances } = require('../lib/accountBalances');
+  const IB = 'BG34LICHNA';
+  const row = (o) => ({ operation: 'Дт', currency: 'EUR', категория: 'храна', месец: '2026-12', scope: 'personal', account_iban: IB, ...o });
+  const xlsx = () => save({ filename: 'move.xlsx', account: { iban: IB, scope: 'personal' }, transactions: [
+    row({ дата: '2026-12-10', сума: 30, контрагент: 'BILLA', основание: 'покупка' }),
+    row({ дата: '2026-12-12', сума: 89.55, контрагент: 'LIDL', основание: 'Авторизация: ПОС Плащане 89.55 EUR LIDL' }),
+    row({ дата: '2026-12-13', сума: 145, контрагент: 'ЛУИС КАРОЛ', основание: 'ИВО 5Б' }),
+  ] });
+  const pdf = (closing) => save({ filename: 'statement.pdf',
+    account: { iban: IB, scope: 'personal', openingBalance: 1000, closingBalance: closing, currency: 'EUR', periodFrom: '2026-12-01', periodTo: '2026-12-13' },
+    transactions: [row({ дата: '2026-12-10', сума: 30, контрагент: 'BILLA', основание: 'покупка' })] });
+  const balance = () => computeAccountBalances(db, new Date('2026-12-13T12:00:00Z')).акаунти.find(a => a.iban === IB);
+
+  it('редовете от xlsx, които ги няма в пълното извлечение, се пазят като висящи и се вадят', async () => {
+    await xlsx();
+    const r = await pdf(970);
+    expect(r).toMatchObject({ ok: true, saved: 0, skipped: 1 });
+    const ids = db.prepare("SELECT id FROM transactions WHERE контрагент IN ('LIDL','ЛУИС КАРОЛ') ORDER BY id").all().map(x => x.id);
+    expect(JSON.parse(db.prepare('SELECT pending_json FROM import_sessions WHERE id = ?').get(r.session_id).pending_json)).toEqual(ids);
+    expect(balance()).toMatchObject({ balance: 735.45, висящи: { брой: 2, сума: -234.55 } });
+  });
+
+  it('непълно извлечение (салдата не се връзват) → без висящи', async () => {
+    await xlsx();
+    const r = await pdf(980);
+    expect(db.prepare('SELECT pending_json FROM import_sessions WHERE id = ?').get(r.session_id).pending_json).toBeNull();
+    expect(balance().balance).toBe(980);
+  });
+
+  it('PUT /sessions/:id/pending — само редове на същата сметка в последните 7 дни', async () => {
+    await xlsx();
+    const r = await pdf(970);
+    db.prepare('UPDATE import_sessions SET pending_json = NULL WHERE id = ?').run(r.session_id);
+    const [billa, lidl] = db.prepare("SELECT id FROM transactions WHERE контрагент IN ('BILLA','LIDL') ORDER BY id").all().map(x => x.id);
+    const put = (ids) => fetch(`${base}/api/import/sessions/${r.session_id}/pending`, { method: 'PUT',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).then(x => x.json().then(j => ({ status: x.status, ...j })));
+    expect(await put([lidl])).toMatchObject({ status: 200, ok: true, pending: [lidl], нето: -89.55 });
+    expect(balance().balance).toBe(880.45);
+    expect(await put([lidl, 999999])).toMatchObject({ status: 400, ids: [999999] });
+    const other = await save({ filename: 'firma.xlsx', account: { iban: 'BG75FIRMA', scope: 'business' },
+      transactions: [row({ дата: '2026-12-12', сума: 5, контрагент: 'X', account_iban: 'BG75FIRMA' })] });
+    const otherId = db.prepare('SELECT id FROM transactions WHERE session_id = ?').get(other.session_id).id;
+    expect(await put([otherId])).toMatchObject({ status: 400, ids: [otherId] });
+    expect(billa).toBeTruthy();
+  });
+
+  it('PATCH /transactions/:id/session — само към качване на същата сметка', async () => {
+    const a = await xlsx();
+    const b = await pdf(970);
+    const lidl = db.prepare("SELECT id FROM transactions WHERE контрагент = 'LIDL'").get().id;
+    const patch = (id, session_id) => fetch(`${base}/api/import/transactions/${id}/session`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id }) }).then(x => x.json().then(j => ({ status: x.status, ...j })));
+    expect(await patch(lidl, b.session_id)).toMatchObject({ status: 200, ok: true, from: a.session_id, to: b.session_id });
+    expect(db.prepare('SELECT session_id FROM transactions WHERE id = ?').get(lidl).session_id).toBe(b.session_id);
+    const f = await save({ filename: 'firma.xlsx', account: { iban: 'BG75FIRMA', scope: 'business' },
+      transactions: [row({ дата: '2026-12-12', сума: 5, контрагент: 'X', account_iban: 'BG75FIRMA' })] });
+    expect(await patch(lidl, f.session_id)).toMatchObject({ status: 400 });
+    expect(await patch(lidl, 999999)).toMatchObject({ status: 400 });
+  });
+});

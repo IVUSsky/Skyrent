@@ -18,6 +18,7 @@
 
 const { dedupeAcrossImports } = require('./txDuplicates');
 const { toEurAt } = require('./accountBalances');
+const { parsePending } = require('./statementPending');
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 const effDate = t => String(t.вальор || t.дата || '').slice(0, 10);
@@ -115,7 +116,7 @@ function savingsHistory(db, { balances, savings, now = new Date(), months = 12 }
   const included = new Map(savings.редове.map(r => [r.ключ, r.включен]));
 
   const sessions = db.prepare(`SELECT id, account_iban, account_currency, opening_balance, closing_balance,
-      period_from, period_to FROM import_sessions WHERE account_iban IS NOT NULL ORDER BY id`).all();
+      period_from, period_to, pending_json FROM import_sessions WHERE account_iban IS NOT NULL ORDER BY id`).all();
   let baselines = {};
   try { baselines = JSON.parse(db.prepare("SELECT value FROM settings WHERE key='account_baseline'").get()?.value || '{}') || {}; } catch { baselines = {}; }
 
@@ -130,7 +131,7 @@ function savingsHistory(db, { balances, savings, now = new Date(), months = 12 }
     const { unique } = dedupeAcrossImports(sorted);
     const tx = unique.map(t => {
       const e = toEurAt(t.сума, t.currency, t.дата);
-      return { дата: t.дата, eur: t.operation === 'Кт' ? e : t.operation === 'Дт' ? -e : 0 };
+      return { id: t.id, дата: t.дата, eur: t.operation === 'Кт' ? e : t.operation === 'Дт' ? -e : 0 };
     });
     const checks = [];
     for (const s of own) {
@@ -140,7 +141,11 @@ function savingsHistory(db, { balances, savings, now = new Date(), months = 12 }
       }
       if (s.closing_balance != null && s.period_to) {
         const d = String(s.period_to).slice(0, 10);
-        checks.push({ дата: d, сума: toEurAt(s.closing_balance, s.account_currency || 'EUR', d), източник: `крайно салдо, извлечение ${s.id}` });
+        // крайното салдо е без висящите (в базата са, банката още не ги е осчетоводила)
+        const pend = new Set(parsePending(s.pending_json));
+        const pendNet = tx.filter(t => pend.has(t.id) && t.дата <= d).reduce((a, t) => a + t.eur, 0);
+        checks.push({ дата: d, сума: toEurAt(s.closing_balance, s.account_currency || 'EUR', d) + pendNet,
+          източник: `крайно салдо, извлечение ${s.id}${pend.size ? `, с ${pend.size} висящи` : ''}` });
       }
     }
     const man = baselines[a.iban];
