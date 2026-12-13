@@ -156,6 +156,8 @@ function computeAccountBalances(db, now = new Date()) {
       duplicates_skipped: duplicates,
       needs_baseline: balance === null,
       sessions_count: sessions.length,
+      // кога е качено последното извлечение — сметка без движения не е „стара"
+      last_import: sessions.map(s => String(s.imported_at || '').slice(0, 10)).filter(Boolean).sort().pop() || null,
       висящи: pendingCount ? { брой: pendingCount, сума: r2(pendingNet) } : null,
     });
   }

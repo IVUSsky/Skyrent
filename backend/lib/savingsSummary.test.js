@@ -125,3 +125,11 @@ describe('/api/personal/savings', () => {
     expect(s.цел).toMatchObject({ име: 'Симеоновско 12', сума: 333043.2, срок: '2028-06-30' });
   });
 });
+
+describe('кога е качено', () => {
+  it('банковият ред носи датата на последното качване', () => {
+    const s = buildSavings({ balances: { акаунти: [{ iban: 'BG11UNCR70001520361576', scope: 'personal', balance: 50.61,
+      as_of: '2026-07-28', opening_source: 'manual', last_import: '2026-12-13' }] }, now: NOW });
+    expect(s.редове[0]).toMatchObject({ към_дата: '2026-07-28', качено: '2026-12-13' });
+  });
+});

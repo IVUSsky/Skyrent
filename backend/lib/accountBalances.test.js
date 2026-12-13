@@ -150,3 +150,14 @@ describe('висящи към крайното салдо', () => {
     expect(acc().balance).toBe(26402.87);
   });
 });
+
+describe('последно качване', () => {
+  it('last_import = най-новото качване на сметката', () => {
+    const a = session({ month_from: '2026-04' });
+    db.prepare("UPDATE import_sessions SET imported_at = '2026-06-02 14:34:39' WHERE id = ?").run(a);
+    const b = session({ month_from: '2026-04' });
+    db.prepare("UPDATE import_sessions SET imported_at = '2026-12-13 15:33:56' WHERE id = ?").run(b);
+    db.prepare(`INSERT INTO settings (key, value) VALUES ('account_baseline', ?)`).run(JSON.stringify({ [IBAN]: { opening: 16.26, as_of: '2026-06-02' } }));
+    expect(acc().last_import).toBe('2026-12-13');
+  });
+});

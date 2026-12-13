@@ -166,7 +166,9 @@ export default function SavingsCard() {
         <ul className="mt-1 divide-y divide-slate-100">
           {data.редове.map(row => {
             const share = row.включен && data.общо > 0 ? Math.round((row.сума / data.общо) * 100) : null
-            const age = daysOld(row.към_дата)
+            // банка: старо = отдавна не е качено извлечение (сметка без движения не е стара)
+            const fresh = [row.към_дата, row.качено].filter(Boolean).sort().pop()
+            const age = daysOld(fresh)
             const stale = row.източник !== 'на живо' && age != null && age > 31
             const actions = row.вид !== 'ръчно' ? null : confirmDel === row.id ? (
               <span className="inline-flex items-center gap-1 text-xs">
@@ -189,6 +191,7 @@ export default function SavingsCard() {
                   <div className="text-slate-800 sm:truncate">{row.име}</div>
                   <div className="text-xs text-slate-500 sm:truncate">
                     {row.източник === 'на живо' ? 'на живо' : `${row.източник}, към ${bgDate(row.към_дата)}`}
+                    {row.качено && row.качено > String(row.към_дата || '') && <span>, извлечение качено {bgDate(row.качено)}</span>}
                     {row.висящи && <span className="text-slate-500">, без {row.висящи.брой} неосчетоводени ({fmt(row.висящи.сума)} €)</span>}
                     {stale && <span className="ml-1.5 font-medium" style={{ color: VERDICT.warn }}>отпреди {age} дни, {row.вид === 'банка' ? 'качи извлечение' : 'обнови салдото'}</span>}
                     {row.бележка ? <span className="hidden sm:inline text-slate-400"> ({row.бележка})</span> : null}
