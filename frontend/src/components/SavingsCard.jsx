@@ -96,6 +96,10 @@ export default function SavingsCard() {
   const whole = g?.сума || data.общо || 1
   const shortBy = proj && !proj.стига ? -proj.разлика : 0
   const tone = !proj ? null : proj.стига ? 'ok' : shortBy <= whole * 0.1 ? 'warn' : 'bad'
+  // ДДС-то се плаща на акта и се връща от НАП около 3 месеца по-късно.
+  const vatBack = g?.ддс_обратно > 0 ? g.ддс_обратно : 0
+  const netTone = !proj || proj.разлика_нето == null ? null
+    : proj.стига_нето ? 'ok' : -proj.разлика_нето <= whole * 0.1 ? 'warn' : 'bad'
   const paceWin = pace ? `${MON[new Date(ts(pace.от) + 2 * 864e5).getUTCMonth()]}–${MON[new Date(ts(pace.до)).getUTCMonth()]}` : ''
 
   return (
@@ -117,7 +121,7 @@ export default function SavingsCard() {
         <div>
           <div className="text-[40px] leading-none font-semibold text-slate-900 tracking-tight">{fmt0(data.общо)} €</div>
           <div className="mt-1.5 text-[15px] text-slate-600">
-            {g ? <>събрани от <span className="text-slate-900 font-medium">{fmt0(g.сума)} €</span>, това са {(g.покрито_pct || 0).toLocaleString('bg-BG')}%</>
+            {g ? <>събрани от <span className="text-slate-900 font-medium">{fmt0(g.сума)} €</span>{vatBack ? ' с ДДС' : ''}, това са {(g.покрито_pct || 0).toLocaleString('bg-BG')}%</>
                : 'в брой, без имоти и метали'}
           </div>
         </div>
@@ -125,12 +129,17 @@ export default function SavingsCard() {
           proj ? (
             <div className="md:text-right md:max-w-[340px]" style={{ color: VERDICT[tone] }}>
               <div className="text-sm font-medium">
-                {tone === 'ok' ? '✓ При сегашното темпо стигат' : '⚠ При сегашното темпо не стигат'}
+                {tone === 'ok' ? '✓ При сегашното темпо стигат' : '⚠ При сегашното темпо не стигат'}{vatBack ? ' за акта' : ''}
               </div>
               <div className="text-2xl font-semibold leading-tight">
                 {tone === 'ok' ? `+${fmt0(proj.разлика)} €` : `−${fmt0(shortBy)} €`}
               </div>
               <div className="text-xs text-slate-500">на {bgDate(g.срок)} ще има ≈ {fmt0(proj.към_срока)} €</div>
+              {netTone && (
+                <div className="mt-2 text-sm font-medium" style={{ color: VERDICT[netTone] }}>
+                  след връщането на ДДС: {proj.стига_нето ? `+${fmt0(proj.разлика_нето)} €` : `−${fmt0(-proj.разлика_нето)} €`}
+                </div>
+              )}
             </div>
           ) : (
             <div className="md:text-right text-sm text-slate-500 md:max-w-[300px]">
@@ -141,7 +150,13 @@ export default function SavingsCard() {
       </div>
 
       {/* Лентата до целта: сегменти по сметки + чертичка на прогнозата */}
-      <SegmentBar rows={data.редове} colors={colors} whole={whole} proj={g ? proj : null} tone={tone}/>
+      <SegmentBar rows={data.редове} colors={colors} whole={whole} proj={g ? proj : null} tone={tone} vatBack={vatBack}/>
+      {vatBack > 0 && (
+        <p className="mt-1 text-xs text-slate-500">
+          На акта се плащат {fmt0(g.сума)} € с ДДС. ДДС-то, {fmt0(vatBack)} €, НАП го връща около 3 месеца след това, така че
+          накрая остават вложени {fmt0(g.нето)} €. Дотогава тези {fmt0(vatBack)} € трябва да ги има — от спестяванията или от кредит.
+        </p>
+      )}
 
       {/* Три числа за действие */}
       {g && (
@@ -150,7 +165,7 @@ export default function SavingsCard() {
           <Fact label="Сега растат с" value={pace ? `${fmt0(pace.на_месец)} € на месец` : '—'}
                 note={pace ? `средно за ${paceWin}, всички сметки в сбора` : 'няма достатъчно проверени месеци'}
                 tone={pace && g.нужно_месечно ? (pace.на_месец >= g.нужно_месечно ? 'ok' : 'bad') : null}/>
-          <Fact label="Остават" value={`${fmt0(g.остава)} €`} note="до пълната сума"/>
+          <Fact label="Остават" value={`${fmt0(g.остава)} €`} note={vatBack ? `до сумата с ДДС; без ДДС-то — ${fmt0(g.остава_нето)} €` : 'до пълната сума'}/>
         </dl>
       )}
 
@@ -253,12 +268,16 @@ export default function SavingsCard() {
   )
 }
 
-function SegmentBar({ rows, colors, whole, proj, tone }) {
+function SegmentBar({ rows, colors, whole, proj, tone, vatBack = 0 }) {
   const parts = rows.filter(r => r.включен && r.сума > 0)
   const pos = proj ? Math.min(100, (proj.към_срока / whole) * 100) : null
   return (
     <div className="mt-5 relative" aria-hidden="true">
-      <div className="flex h-3.5 rounded-full overflow-hidden gap-[2px]" style={{ background: TRACK }}>
+      <div className="flex h-3.5 rounded-full overflow-hidden gap-[2px] relative" style={{ background: TRACK }}>
+        {vatBack > 0 && (
+          <div className="absolute inset-y-0 right-0" title={`ДДС ${fmt(vatBack)} € — връща се след акта`}
+               style={{ width: `${(vatBack / whole) * 100}%`, background: 'repeating-linear-gradient(135deg, rgba(100,116,139,.28) 0 2px, transparent 2px 6px)' }}/>
+        )}
         {parts.map(r => {
           const w = (r.сума / whole) * 100
           return w >= 0.3 ? (
@@ -333,7 +352,11 @@ function GrowthChart({ h, g, proj, tone }) {
             <YAxis domain={[0, yMax]} tickFormatter={v => (v ? k(v) : '0')} tick={{ fontSize: 11, fill: MUTED }}
                    axisLine={false} tickLine={false} width={64}/>
             <ReferenceLine y={g.сума} stroke={INK} strokeWidth={1}
-                           label={{ value: `Остатък ${fmt0(g.сума)} €`, position: 'insideTopLeft', fontSize: 11, fill: INK, dy: -16 }}/>
+                           label={{ value: `Остатък ${fmt0(g.сума)} €${g.ддс_обратно > 0 ? ' с ДДС' : ''}`, position: 'insideTopLeft', fontSize: 11, fill: INK, dy: -16 }}/>
+            {g.ддс_обратно > 0 && (
+              <ReferenceLine y={g.нето} stroke={MUTED} strokeWidth={1} strokeDasharray="2 3"
+                             label={{ value: `без ДДС-то ${fmt0(g.нето)} €`, position: 'insideTopLeft', fontSize: 11, fill: MUTED, dy: -16 }}/>
+            )}
             <Tooltip content={<ChartTip/>} cursor={{ stroke: '#cbd5e1' }}/>
             <Area dataKey="факт" type="linear" stroke={INK} strokeWidth={2} fill={INK} fillOpacity={0.06}
                   dot={{ r: 3, fill: INK, strokeWidth: 0 }} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false}/>

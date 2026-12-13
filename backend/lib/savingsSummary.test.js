@@ -36,6 +36,19 @@ describe('събрани пари', () => {
     expect(s.цел.остава).toBe(295836.24);
     expect(s.цел.нужно_месечно).toBe(16435.35);
     expect(s.цел.покрито_pct).toBe(26.1);
+    // без отметка „ДДС се възстановява" — няма нетна цел
+    expect(s.цел.ддс_обратно).toBe(0);
+  });
+
+  it('ДДС-то се връща след акта: 400 243,20 с ДДС → 333 536 нетно', () => {
+    const props = SIMEONOVO.map(p => ({ ...p, cost_vat_recovered: 1 }));
+    const s = buildSavings({ balances: BALANCES, wealth: WEALTH, items: [NIKOLETA], properties: props, now: NOW });
+    expect(s.цел.сума).toBe(400243.2);
+    expect(s.цел.ддс_обратно).toBe(66707.2);
+    expect(s.цел.нето).toBe(333536);
+    expect(s.цел.остава_нето).toBe(229129.04);
+    // на деня на акта се плаща пълната сума — „Остават" и „Нужни на месец" са по нея
+    expect(s.цел.остава).toBe(295836.24);
   });
 
   it('изключена сметка (фирмената) и изключен ръчен ред не влизат в сумата', () => {
@@ -118,11 +131,11 @@ describe('/api/personal/savings', () => {
   });
 
   it('целта идва от имотите в етап pre_construction', async () => {
-    db.prepare(`INSERT INTO properties (адрес, lifecycle_stage, purchase_balance_due, purchase_balance_due_date) VALUES
-      ('ап.B71, Симеоновско 12', 'pre_construction', 164640, '2028-06-30'),
-      ('ап.B81, Симеоновско 12', 'pre_construction', 168403.2, '2028-06-30')`).run();
+    db.prepare(`INSERT INTO properties (адрес, lifecycle_stage, purchase_balance_due, purchase_balance_due_date, cost_vat_recovered) VALUES
+      ('ап.B71, Симеоновско 12', 'pre_construction', 164640, '2028-06-30', 1),
+      ('ап.B81, Симеоновско 12', 'pre_construction', 168403.2, '2028-06-30', 1)`).run();
     const s = await call('GET', '/savings');
-    expect(s.цел).toMatchObject({ име: 'Симеоновско 12', сума: 333043.2, срок: '2028-06-30' });
+    expect(s.цел).toMatchObject({ име: 'Симеоновско 12', сума: 333043.2, срок: '2028-06-30', ддс_обратно: 55507.2, нето: 277536 });
   });
 });
 
