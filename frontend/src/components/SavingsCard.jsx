@@ -1,22 +1,59 @@
 // Събрани пари (в брой) срещу остатъка по предварителните договори
-// (Симеоновско 12). Данните: GET /api/personal/savings — виж backend/lib/savingsSummary.js.
-// Банките са по последното извлечение, Trading 212 — на живо, а сметките,
-// които приложението не вижда (T212 на друго име, Revolut…), се пишат на ръка.
+// (Симеоновско 12). Данни: GET /api/personal/savings — backend/lib/savingsSummary.js
+// (сумата и редовете) + lib/savingsHistory.js (история, темпо, прогноза).
+//
+// Подредба: горе двата отговора — колко имам и стигат ли при сегашното темпо;
+// под тях една лента до целта, оцветена по сметки (цветът е легендата на
+// списъка долу) с чертичка докъде стигам на срока; после графиката и сметките.
 
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { apiFetch } from '../api'
+import {
+  ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer,
+} from 'recharts'
 
 const API = import.meta.env.VITE_API_URL || ''
 const BASE = `${API}/api/personal/savings`
-const fmt0 = n => (n || 0).toLocaleString('bg-BG', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+
+// Категорийна палитра (проверена за цветна слепота в този ред) — цветът следва сметката, не мястото ѝ.
+const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+const INK = '#0f172a', MUTED = '#64748b', HAIR = '#e2e8f0', TRACK = '#e8edf3'
+const VERDICT = { ok: 'var(--pos, #1F9D63)', warn: 'var(--warn, #B5872F)', bad: 'var(--neg, #CF5247)' }
+
+const MON = ['яну', 'фев', 'мар', 'апр', 'май', 'юни', 'юли', 'авг', 'сеп', 'окт', 'ное', 'дек']
+const fmt0 = n => Math.round(n || 0).toLocaleString('bg-BG')
+const eur = n => `${fmt0(n)} €`
 const fmt = n => (n || 0).toLocaleString('bg-BG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const k = n => `${Math.round((n || 0) / 1000).toLocaleString('bg-BG')} хил.`
 const bgDate = d => (d ? String(d).slice(0, 10).split('-').reverse().join('.') : '—')
+const ts = iso => Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z')
+const monLabel = t => { const d = new Date(t); return `${MON[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}` }
+const daysOld = d => (d ? Math.floor((Date.now() - ts(d)) / 864e5) : null)
+
+// Цветът следва сметката и не се сменя, когато салдата се разместят: първото
+// виждане раздава свободните цветове по големина (най-голямата — първия),
+// после изборът се помни в браузъра.
+const COLOR_KEY = 'skyrent_savings_colors'
+function colorMap(rows) {
+  let saved = {}
+  try { saved = JSON.parse(localStorage.getItem(COLOR_KEY) || '{}') || {} } catch { saved = {} }
+  const taken = new Set(Object.values(saved))
+  const fresh = rows.filter(r => !(r.ключ in saved)).sort((a, b) => (b.сума || 0) - (a.сума || 0))
+  for (const r of fresh) {
+    const slot = SERIES.findIndex((_, i) => !taken.has(i))
+    if (slot < 0) break
+    saved[r.ключ] = slot; taken.add(slot)
+  }
+  try { localStorage.setItem(COLOR_KEY, JSON.stringify(saved)) } catch { /* без памет — цветовете пак са верни за сесията */ }
+  return Object.fromEntries(rows.map(r => [r.ключ, saved[r.ключ] != null ? SERIES[saved[r.ключ]] : '#94a3b8']))
+}
 
 export default function SavingsCard() {
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [form, setForm] = useState(null) // { id?, име, сума, бележка }
+  const [form, setForm] = useState(null)       // { id?, име, сума, бележка }
+  const [confirmDel, setConfirmDel] = useState(null)
 
   const load = useCallback(() => {
     apiFetch(BASE).then(r => r.json()).then(j => {
@@ -35,108 +72,291 @@ export default function SavingsCard() {
       setErr(''); load(); return true
     } finally { setBusy(false) }
   }
-
   const toggle = row => row.вид === 'ръчно'
     ? send('PUT', `/items/${row.id}`, { включен: !row.включен })
     : send('POST', '/include', { ключ: row.ключ, включен: !row.включен })
-
   const save = async () => {
     const body = { име: form.име, сума: form.сума, бележка: form.бележка || '' }
-    const ok = form.id ? await send('PUT', `/items/${form.id}`, body) : await send('POST', '/items', body)
-    if (ok) setForm(null)
+    if (await (form.id ? send('PUT', `/items/${form.id}`, body) : send('POST', '/items', body))) setForm(null)
   }
 
-  const remove = row => {
-    if (!window.confirm(`Да махна ли „${row.име}“ от списъка?`)) return
-    send('DELETE', `/items/${row.id}`)
-  }
+  const colors = useMemo(() => (data ? colorMap(data.редове) : {}), [data])
+  const hasManual = !!data?.редове?.some(r => r.вид === 'ръчно')
 
-  if (!data) return err ? <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm">Събрани пари: {err}</div> : null
+  if (!data) {
+    return err
+      ? <div className="bg-white rounded-xl border border-red-200 p-4 text-sm text-red-700">Събраните пари не се заредиха: {err}</div>
+      : <div className="bg-white rounded-xl border border-gray-200 p-4 h-40 animate-pulse"/>
+  }
 
   const g = data.цел
+  const h = data.история
+  const pace = h?.темпо
+  const proj = h?.прогноза
+  const whole = g?.сума || data.общо || 1
+  const shortBy = proj && !proj.стига ? -proj.разлика : 0
+  const tone = !proj ? null : proj.стига ? 'ok' : shortBy <= whole * 0.1 ? 'warn' : 'bad'
+  const paceWin = pace ? `${MON[new Date(ts(pace.от) + 2 * 864e5).getUTCMonth()]}–${MON[new Date(ts(pace.до)).getUTCMonth()]}` : ''
+
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
-        <div className="text-xs font-bold text-gray-500 uppercase">🏗️ Събрани пари{g ? ` за ${g.име}` : ''}</div>
-        <div className="text-xs text-gray-400">в брой; без имоти и метали</div>
+    <section className="bg-white rounded-xl border border-gray-200 shadow-sm p-5" aria-label="Събрани пари">
+      {/* Заглавие и срок */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="text-base font-semibold text-slate-800">
+          {g ? `Пари за ${g.име}` : 'Събрани пари'}
+        </h3>
+        {g?.срок && (
+          <div className="text-sm text-slate-500">
+            Срок {bgDate(g.срок)}{g.месеци != null ? `, след ${g.месеци} мес.` : ''}
+          </div>
+        )}
       </div>
-      <div className="text-3xl font-bold text-emerald-700">{fmt0(data.общо)} EUR</div>
 
+      {/* Двата отговора */}
+      <div className="mt-3 grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+        <div>
+          <div className="text-[40px] leading-none font-semibold text-slate-900 tracking-tight">{fmt0(data.общо)} €</div>
+          <div className="mt-1.5 text-[15px] text-slate-600">
+            {g ? <>събрани от <span className="text-slate-900 font-medium">{fmt0(g.сума)} €</span>, това са {(g.покрито_pct || 0).toLocaleString('bg-BG')}%</>
+               : 'в брой, без имоти и метали'}
+          </div>
+        </div>
+        {g && (
+          proj ? (
+            <div className="md:text-right md:max-w-[340px]" style={{ color: VERDICT[tone] }}>
+              <div className="text-sm font-medium">
+                {tone === 'ok' ? '✓ При сегашното темпо стигат' : '⚠ При сегашното темпо не стигат'}
+              </div>
+              <div className="text-2xl font-semibold leading-tight">
+                {tone === 'ok' ? `+${fmt0(proj.разлика)} €` : `−${fmt0(shortBy)} €`}
+              </div>
+              <div className="text-xs text-slate-500">на {bgDate(g.срок)} ще има ≈ {fmt0(proj.към_срока)} €</div>
+            </div>
+          ) : (
+            <div className="md:text-right text-sm text-slate-500 md:max-w-[300px]">
+              Темпото ще се види, когато има два пълни месеца, проверени срещу извлеченията.
+            </div>
+          )
+        )}
+      </div>
+
+      {/* Лентата до целта: сегменти по сметки + чертичка на прогнозата */}
+      <SegmentBar rows={data.редове} colors={colors} whole={whole} proj={g ? proj : null} tone={tone}/>
+
+      {/* Три числа за действие */}
       {g && (
-        <div className="mt-2">
-          <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
-            <div className="h-full bg-emerald-500" style={{ width: `${g.покрито_pct || 0}%` }}/>
-          </div>
-          <div className="flex flex-wrap justify-between gap-x-4 text-sm mt-1.5">
-            <span className="text-gray-600">{(g.покрито_pct || 0).toLocaleString('bg-BG')}% от остатъка <b>{fmt0(g.сума)} EUR</b></span>
-            <span className="text-gray-600">Остават <b className="text-amber-700">{fmt0(g.остава)} EUR</b> до {bgDate(g.срок)}</span>
-          </div>
-          {g.остава > 0 && g.месеци > 0 && (
-            <div className="text-sm text-gray-600 mt-0.5">
-              {g.месеци} мес. → нужни <b>{fmt0(g.нужно_месечно)} EUR/мес.</b>
-            </div>
-          )}
-        </div>
+        <dl className="mt-4 grid grid-cols-1 sm:grid-cols-3 border-y border-slate-100 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+          <Fact label="Нужни на месец" value={`${fmt0(g.нужно_месечно)} €`} note={g.месеци ? `за ${g.месеци} месеца` : 'срокът е минал'}/>
+          <Fact label="Сега растат с" value={pace ? `${fmt0(pace.на_месец)} € на месец` : '—'}
+                note={pace ? `средно за ${paceWin}, всички сметки в сбора` : 'няма достатъчно проверени месеци'}
+                tone={pace && g.нужно_месечно ? (pace.на_месец >= g.нужно_месечно ? 'ok' : 'bad') : null}/>
+          <Fact label="Остават" value={`${fmt0(g.остава)} €`} note="до пълната сума"/>
+        </dl>
       )}
 
-      <div className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
-        {data.редове.map(row => (
-          <div key={row.ключ} className={`flex items-center gap-2 py-1.5 text-sm ${row.включен ? '' : 'text-gray-400'}`}>
-            <input type="checkbox" checked={row.включен} disabled={busy || row.сума == null}
-                   onChange={() => toggle(row)} title={row.включен ? 'Брои се — махни отметката, за да не се брои' : 'Не се брои'}/>
-            <div className="flex-1 min-w-0">
-              <div className="truncate">{row.име}</div>
-              <div className="text-xs text-gray-400 truncate">
-                {row.източник} · към {bgDate(row.към_дата)}{row.бележка ? ` · ${row.бележка}` : ''}
-              </div>
+      {/* Графика: реален сбор + прогноза до срока */}
+      {g && h && <GrowthChart h={h} g={g} proj={proj} tone={tone}/>}
+
+      {/* Къде са парите */}
+      <div className="mt-5">
+        <div className="flex items-baseline justify-between">
+          <h4 className="text-sm font-semibold text-slate-800">Къде са парите</h4>
+          <span className="text-xs text-slate-400">отметката решава дали се брои</span>
+        </div>
+        <ul className="mt-1 divide-y divide-slate-100">
+          {data.редове.map(row => {
+            const share = row.включен && data.общо > 0 ? Math.round((row.сума / data.общо) * 100) : null
+            const age = daysOld(row.към_дата)
+            const stale = row.източник !== 'на живо' && age != null && age > 31
+            const actions = row.вид !== 'ръчно' ? null : confirmDel === row.id ? (
+              <span className="inline-flex items-center gap-1 text-xs">
+                <button className="px-2 py-0.5 rounded bg-red-600 text-white" disabled={busy}
+                        onClick={() => { setConfirmDel(null); send('DELETE', `/items/${row.id}`) }}>Махни</button>
+                <button className="px-1.5 py-0.5 text-slate-500" onClick={() => setConfirmDel(null)}>Остави</button>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-3 sm:gap-2 text-xs">
+                <button className="text-blue-700 hover:underline" disabled={busy}
+                        onClick={() => setForm({ id: row.id, име: row.име, сума: String(row.сума), бележка: row.бележка })}>Обнови</button>
+                <button className="text-slate-400 hover:text-red-600" disabled={busy} aria-label={`Махни ${row.име}`}
+                        onClick={() => setConfirmDel(row.id)}>✕</button>
+              </span>
+            )
+            return (
+              <li key={row.ключ} className={`py-2 flex items-center gap-2 sm:gap-3 text-sm ${row.включен ? '' : 'opacity-50'}`}>
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: row.включен ? colors[row.ключ] : '#cbd5e1' }}/>
+                <div className="flex-1 min-w-0">
+                  <div className="text-slate-800 sm:truncate">{row.име}</div>
+                  <div className="text-xs text-slate-500 sm:truncate">
+                    {row.източник === 'на живо' ? 'на живо' : `${row.източник}, към ${bgDate(row.към_дата)}`}
+                    {stale && <span className="ml-1.5 font-medium" style={{ color: VERDICT.warn }}>отпреди {age} дни, {row.вид === 'банка' ? 'качи извлечение' : 'обнови салдото'}</span>}
+                    {row.бележка ? <span className="hidden sm:inline text-slate-400"> ({row.бележка})</span> : null}
+                  </div>
+                  {actions && <div className="sm:hidden mt-1">{actions}</div>}
+                </div>
+                <span className="hidden sm:inline-block w-10 text-right text-xs text-slate-400 tabular-nums">{share != null ? `${share}%` : ''}</span>
+                <span className="w-24 sm:w-28 shrink-0 text-right font-medium text-slate-900 tabular-nums">{row.сума == null ? 'няма салдо' : fmt(row.сума)}</span>
+                <Switch on={row.включен} disabled={busy || row.сума == null} onClick={() => toggle(row)}
+                        label={`${row.включен ? 'Не брой' : 'Брой'} ${row.име}`}/>
+                {hasManual && <span className="hidden sm:flex w-[5.5rem] shrink-0 justify-end">{actions}</span>}
+              </li>
+            )
+          })}
+        </ul>
+
+        {form ? (
+          <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_9rem_1fr_auto] items-end bg-slate-50 rounded-lg p-3">
+            <label className="text-xs text-slate-500">Сметка
+              <input className="mt-0.5 block w-full border border-slate-300 rounded px-2 py-1.5 text-sm text-slate-900" value={form.име} autoFocus
+                     placeholder="напр. Revolut" onChange={e => setForm({ ...form, име: e.target.value })}/>
+            </label>
+            <label className="text-xs text-slate-500">Салдо днес, €
+              <input className="mt-0.5 block w-full border border-slate-300 rounded px-2 py-1.5 text-sm text-slate-900 text-right" value={form.сума}
+                     inputMode="decimal" onChange={e => setForm({ ...form, сума: e.target.value })}/>
+            </label>
+            <label className="text-xs text-slate-500">Бележка
+              <input className="mt-0.5 block w-full border border-slate-300 rounded px-2 py-1.5 text-sm text-slate-900" value={form.бележка || ''}
+                     onChange={e => setForm({ ...form, бележка: e.target.value })}/>
+            </label>
+            <div className="flex gap-1">
+              <button className="bg-slate-900 text-white text-sm rounded px-3 py-1.5 disabled:opacity-40"
+                      disabled={busy || !form.име?.trim() || !String(form.сума).trim()} onClick={save}>
+                {form.id ? 'Запази салдото' : 'Добави'}
+              </button>
+              <button className="text-sm text-slate-500 px-2" onClick={() => setForm(null)}>Откажи</button>
             </div>
-            <div className={`font-medium tabular-nums ${row.включен ? 'text-gray-800' : ''}`}>
-              {row.сума == null ? 'няма салдо' : `${fmt(row.сума)}`}
-            </div>
-            {row.вид === 'ръчно' && (
-              <div className="flex gap-1">
-                <button className="text-xs text-blue-600 hover:underline" disabled={busy}
-                        onClick={() => setForm({ id: row.id, име: row.име, сума: String(row.сума), бележка: row.бележка })}>промени</button>
-                <button className="text-xs text-red-500 hover:underline" disabled={busy} onClick={() => remove(row)}>✕</button>
-              </div>
-            )}
           </div>
-        ))}
+        ) : (
+          <button className="mt-2 text-sm text-blue-700 hover:underline" onClick={() => setForm({ име: '', сума: '', бележка: '' })}>
+            + Сметка, която приложението не вижда
+          </button>
+        )}
+        {err && <div className="mt-2 text-sm text-red-600">{err}</div>}
       </div>
 
-      {form ? (
-        <div className="mt-2 flex flex-wrap items-end gap-2 bg-gray-50 rounded-lg p-2">
-          <label className="text-xs text-gray-500 flex-1 min-w-[160px]">Сметка
-            <input className="block w-full border border-gray-300 rounded px-2 py-1 text-sm" value={form.име}
-                   placeholder="напр. Revolut, T212 — Николета" onChange={e => setForm({ ...form, име: e.target.value })}/>
-          </label>
-          <label className="text-xs text-gray-500 w-32">Салдо днес, EUR
-            <input className="block w-full border border-gray-300 rounded px-2 py-1 text-sm" value={form.сума} inputMode="decimal"
-                   onChange={e => setForm({ ...form, сума: e.target.value })}/>
-          </label>
-          <label className="text-xs text-gray-500 flex-1 min-w-[120px]">Бележка
-            <input className="block w-full border border-gray-300 rounded px-2 py-1 text-sm" value={form.бележка || ''}
-                   onChange={e => setForm({ ...form, бележка: e.target.value })}/>
-          </label>
-          <button className="bg-emerald-600 text-white text-sm rounded px-3 py-1.5 disabled:opacity-50"
-                  disabled={busy || !form.име?.trim() || !String(form.сума).trim()} onClick={save}>Запази</button>
-          <button className="text-sm text-gray-500 px-2 py-1.5" onClick={() => setForm(null)}>Откажи</button>
-        </div>
-      ) : (
-        <button className="mt-2 text-sm text-blue-600 hover:underline" onClick={() => setForm({ име: '', сума: '', бележка: '' })}>
-          + Сметка, която приложението не вижда
-        </button>
-      )}
+      {/* Извън сбора */}
+      <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 leading-relaxed">
+        {data.отделно && data.отделно.общо > 0 && (
+          <div>
+            Извън сбора, защото цената им се мени: злато {eur(data.отделно.злато)}, сребро {eur(data.отделно.сребро)},
+            Болгар {eur(data.отделно.болгар)}. Заедно {eur(data.отделно.общо)}
+            {g ? `, или ${Math.round((data.отделно.общо / g.сума) * 100)}% от остатъка` : ''}.
+          </div>
+        )}
+        <div className="text-slate-400">Банките са по последното качено извлечение; графиката показва само месеци, които съвпадат с извлеченията.</div>
+      </div>
+    </section>
+  )
+}
 
-      {err && <div className="mt-2 text-sm text-red-600">{err}</div>}
-
-      {data.отделно && data.отделно.общо > 0 && (
-        <div className="mt-3 pt-2 border-t border-gray-100 text-xs text-gray-500">
-          Отделно, не се броят (цената се мени): 🥇 злато {fmt0(data.отделно.злато)} · 🥈 сребро {fmt0(data.отделно.сребро)} ·
-          💼 Болгар {fmt0(data.отделно.болгар)} = <b>{fmt0(data.отделно.общо)} EUR</b>
-        </div>
+function SegmentBar({ rows, colors, whole, proj, tone }) {
+  const parts = rows.filter(r => r.включен && r.сума > 0)
+  const pos = proj ? Math.min(100, (proj.към_срока / whole) * 100) : null
+  return (
+    <div className="mt-5 relative" aria-hidden="true">
+      <div className="flex h-3.5 rounded-full overflow-hidden gap-[2px]" style={{ background: TRACK }}>
+        {parts.map(r => {
+          const w = (r.сума / whole) * 100
+          return w >= 0.3 ? (
+            <div key={r.ключ} title={`${r.име}: ${fmt(r.сума)} €`} style={{ width: `${w}%`, background: colors[r.ключ] }}/>
+          ) : null
+        })}
+      </div>
+      {pos != null && (
+        <>
+          <div className="absolute -top-1 h-[22px] w-[2px] rounded" style={{ left: `calc(${pos}% - 1px)`, background: VERDICT[tone] }}/>
+          <div className="mt-1.5 text-[11px] whitespace-nowrap absolute"
+               style={{ left: `${pos}%`, transform: `translateX(${pos > 80 ? '-100%' : '-50%'})`, color: VERDICT[tone] }}>
+            ≈ {k(proj.към_срока)} на срока
+          </div>
+        </>
       )}
-      <div className="mt-1 text-xs text-gray-400">Банките са по последното качено извлечение — за точна сума качи свежо.</div>
+      <div className={pos != null ? 'h-6' : 'h-1'}/>
+    </div>
+  )
+}
+
+function Fact({ label, value, note, tone }) {
+  return (
+    <div className="py-3 sm:px-4 first:sm:pl-0 last:sm:pr-0">
+      <dt className="text-xs text-slate-500">{label}</dt>
+      <dd className="text-lg font-semibold text-slate-900" style={tone ? { color: VERDICT[tone] } : undefined}>{value}</dd>
+      <dd className="text-xs text-slate-400">{note}</dd>
+    </div>
+  )
+}
+
+function Switch({ on, disabled, onClick, label }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={onClick}
+            className={`relative w-8 h-[18px] rounded-full transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-40 ${on ? 'bg-slate-800' : 'bg-slate-300'}`}>
+      <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? 'left-[16px]' : 'left-[2px]'}`}/>
+    </button>
+  )
+}
+
+function GrowthChart({ h, g, proj, tone }) {
+  const proven = h.месеци.filter(m => m.доказано)
+  if (proven.length < 2) return null
+  const last = proven[proven.length - 1]
+  const end = ts(g.срок)
+  const data = proven.map(m => ({ x: ts(m.дата), факт: m.сума, прогноза: m === last && proj ? m.сума : null,
+    нужно: m === last ? m.сума : null, текущ: m.текущ }))
+  data.push({ x: end, факт: null, прогноза: proj ? proj.към_срока : null, нужно: g.сума })
+  const yMax = Math.ceil(Math.max(g.сума, proj?.към_срока || 0) * 1.08 / 50000) * 50000
+  const start = data[0].x
+  const ticks = []
+  const s0 = new Date(start)
+  for (let t = Date.UTC(s0.getUTCFullYear(), s0.getUTCMonth() + 1, 1); t <= end; t = Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth() + 3, 1)) ticks.push(t)
+  const line = VERDICT[tone] || MUTED
+
+  return (
+    <div className="mt-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-sm font-semibold text-slate-800">Как растат</h4>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+          <span className="flex items-center gap-1.5"><span className="w-4 h-[2px]" style={{ background: INK }}/>сбор в края на месеца</span>
+          <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dotted" style={{ borderColor: MUTED }}/>нужният път</span>
+          {proj && <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed" style={{ borderColor: line }}/>при сегашното темпо</span>}
+        </div>
+      </div>
+      <div className="h-[230px] mt-2">
+        <ResponsiveContainer width="100%" height="100%">
+          <ComposedChart data={data} margin={{ top: 18, right: 12, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke={HAIR} vertical={false}/>
+            <XAxis dataKey="x" type="number" scale="time" domain={[start, end]} ticks={ticks} tickFormatter={monLabel}
+                   tick={{ fontSize: 11, fill: MUTED }} axisLine={{ stroke: '#cbd5e1' }} tickLine={false}/>
+            <YAxis domain={[0, yMax]} tickFormatter={v => (v ? k(v) : '0')} tick={{ fontSize: 11, fill: MUTED }}
+                   axisLine={false} tickLine={false} width={64}/>
+            <ReferenceLine y={g.сума} stroke={INK} strokeWidth={1}
+                           label={{ value: `Остатък ${fmt0(g.сума)} €`, position: 'insideTopLeft', fontSize: 11, fill: INK, dy: -16 }}/>
+            <Tooltip content={<ChartTip/>} cursor={{ stroke: '#cbd5e1' }}/>
+            <Area dataKey="факт" type="linear" stroke={INK} strokeWidth={2} fill={INK} fillOpacity={0.06}
+                  dot={{ r: 3, fill: INK, strokeWidth: 0 }} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false}/>
+            <Line dataKey="нужно" type="linear" stroke={MUTED} strokeWidth={1.5} strokeDasharray="1 4" strokeLinecap="round"
+                  dot={false} activeDot={false} connectNulls isAnimationActive={false}/>
+            {proj && <Line dataKey="прогноза" type="linear" stroke={line} strokeWidth={2} strokeDasharray="6 5"
+                           dot={false} activeDot={{ r: 5 }} connectNulls isAnimationActive={false}/>}
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  )
+}
+
+function ChartTip({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  const isProj = p.факт == null
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg shadow-sm px-3 py-2 text-xs">
+      <div className="text-slate-500">{isProj ? `${bgDate(new Date(p.x).toISOString())}, прогноза` : p.текущ ? `днес, ${bgDate(new Date(p.x).toISOString())}` : `края на ${monLabel(p.x)}`}</div>
+      {isProj ? (
+        <>
+          {p.прогноза != null && <div className="text-sm font-semibold text-slate-900">{fmt0(p.прогноза)} € при сегашното темпо</div>}
+          <div className="text-slate-500">нужни {fmt0(p.нужно)} €</div>
+        </>
+      ) : <div className="text-sm font-semibold text-slate-900">{fmt0(p.факт)} €</div>}
     </div>
   )
 }

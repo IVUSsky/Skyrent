@@ -17,6 +17,8 @@
 // договорът е източникът (виж update_simeonovo_2026-10-20), срокът е най-ранният
 // purchase_balance_due_date.
 
+const { savingsHistory } = require('./savingsHistory');
+
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
 const BANKS = { PRCB: 'ProCredit', UNCR: 'УниКредит', FINV: 'Първа инвестиционна', UBBS: 'ОББ', BPBI: 'Пощенска', RZBB: 'Райфайзен', STSA: 'ДСК' };
@@ -127,7 +129,11 @@ async function savingsSummary(db, { now = new Date(), computeWealth, computeAcco
   const items = db.prepare('SELECT * FROM savings_items ORDER BY id').all();
   const properties = db.prepare(`SELECT id, адрес, purchase_balance_due, purchase_balance_due_date FROM properties
     WHERE lifecycle_stage = 'pre_construction' AND purchase_balance_due > 0 ORDER BY id`).all();
-  return buildSavings({ balances, wealth, items, exclude: loadExclude(db), properties, now });
+  const s = buildSavings({ balances, wealth, items, exclude: loadExclude(db), properties, now });
+  // История/темпо/прогноза — допълнение: ако се счупи, картата пак показва сумата.
+  try { s.история = savingsHistory(db, { balances, savings: s, now }); }
+  catch (e) { s.история = null; s.история_грешка = e.message; }
+  return s;
 }
 
 module.exports = { buildSavings, savingsSummary, loadExclude, saveExclude, bankLabel, monthsUntil };
