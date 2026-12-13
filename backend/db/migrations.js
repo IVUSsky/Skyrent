@@ -873,6 +873,11 @@ function runTenantMigrations(db) {
   // config/market_signals/*.csv (само липсващите редове).
   require('../lib/marketSignals/store').ensureMarketTables(db);
 
+  // Огледало на Stripe баланса (lib/stripeSync.js): всяко движение с таксата и
+  // нетото, и с кой превод (payout) е стигнало до банката. Само кеш за четене —
+  // истината е в Stripe; синхронизацията го презаписва. Датите са софийско време.
+  require('../lib/stripeSync').ensureStripeTables(db);
+
   // Manual rent payments (cash / other bank account)
   db.exec(`CREATE TABLE IF NOT EXISTS manual_rent_payments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

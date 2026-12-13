@@ -23,6 +23,9 @@ describe('счетоводител — разрешено', () => {
     ['POST', '/api/invoices/12/mark-paid'],
     ['POST', '/api/invoices/12/unmark-paid'],
     ['POST', '/api/announcements/3/dismiss'],
+    ['POST', '/api/accounting/stripe/sync'],
+    ['GET', '/api/accounting/stripe'],
+    ['GET', '/api/accounting/stripe-payouts.csv'],
     ['POST', '/api/auth/login'],
     ['POST', '/api/auth/change-password'],
   ])('%s %s', (m, u) => expect(accountantAllows(m, u)).toBe(true));

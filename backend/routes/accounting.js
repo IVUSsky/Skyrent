@@ -4,12 +4,18 @@
 //   GET /api/accounting/bank.csv?from=&to=
 //   GET /api/accounting/expenses?from=&to=      фирмените разходни фактури
 //   GET /api/accounting/expenses.csv?from=&to=
+//   GET /api/accounting/stripe?from=&to=         плащанията през Stripe + преводите към банката
+//   GET /api/accounting/stripe.csv?from=&to=     плащанията (бруто/такса/нето/фактура)
+//   GET /api/accounting/stripe-payouts.csv?from=&to=  съставът на всеки превод
+//   POST /api/accounting/stripe/sync             обнови огледалото от Stripe (само четене там)
 //
 // Само четене. Личните сметки и личните разходи никога не влизат (виж
 // lib/companyTransactions.js). Периодът е по дата (YYYY-MM-DD), включително
 // двата края; без период — текущият месец.
 const express = require('express');
 const { companyTransactions } = require('../lib/companyTransactions');
+const { stripePayments, stripePayoutLines, stripePayouts, paymentTotals } = require('../lib/stripeLedger');
+const { syncStripeSafe, lastStatus } = require('../lib/stripeSync');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -113,8 +119,24 @@ function expenseCsvRow(e) {
     e.category, e.month, e.property, e.paid ? 'да' : 'не', fmtDate(e.paid_date), e.payment_type, e.reason];
 }
 
-module.exports = function (db) {
+const STRIPE_HEADER = ['Дата', 'Вид', 'Бруто', 'Такса', 'Нето', 'Валута', 'Фактура №', 'Получател', 'Имот',
+  'Имейл', 'Превод', 'Дата на превода', 'Описание', 'Stripe ID'];
+function stripeCsvRow(r) {
+  return [fmtDate(r.date), r.what, num(r.gross), num(r.fee), num(r.net), r.currency, r.invoice_number, r.recipient,
+    r.property, r.email, r.payout_id, fmtDate(r.payout_arrival), r.description, r.id];
+}
+const PAYOUT_HEADER = ['Превод', 'Дата на превода', 'Сума на превода', 'Валута', 'Дата на плащането', 'Вид', 'Бруто',
+  'Такса', 'Нето', 'Фактура №', 'Получател', 'Имот', 'Имейл', 'Описание', 'Stripe ID'];
+function payoutCsvRow(r) {
+  return [r.payout_id, fmtDate(r.payout_arrival), num(r.payout_amount), r.currency, fmtDate(r.date), r.what,
+    num(r.gross), num(r.fee), num(r.net), r.invoice_number, r.recipient, r.property, r.email, r.description, r.id];
+}
+
+// Stripe е само на централния акаунт (org 1). getStripe се подава в тестовете.
+module.exports = function (db, { getStripe } = {}) {
   const router = express.Router();
+  const stripeClient = () => (getStripe ? getStripe() : require('./payments').getStripe());
+  const isPlatformOrg = (req) => Number(req.user?.organization_id ?? db.orgId) === 1;
 
   router.use((req, res, next) => {
     const role = req.user?.role;
@@ -142,7 +164,37 @@ module.exports = function (db) {
     sendCsv(res, `expenses_${from}_${to}.csv`, EXPENSE_HEADER, expenseRows(db, from, to).map(expenseCsvRow));
   }));
 
+  // ─── Stripe ────────────────────────────────────────────────────────────────
+  router.get('/stripe', withPeriod((req, res, { from, to }) => {
+    if (!isPlatformOrg(req)) return res.json({ from, to, available: false, payments: [], payouts: [], totals: {} });
+    const payments = stripePayments(db, from, to);
+    res.json({
+      from, to, available: true, configured: !!stripeClient(), status: lastStatus(db),
+      payments, totals: paymentTotals(payments), payouts: stripePayouts(db, from, to),
+    });
+  }));
+  router.get('/stripe.csv', withPeriod((req, res, { from, to }) => {
+    const rows = isPlatformOrg(req) ? stripePayments(db, from, to) : [];
+    sendCsv(res, `stripe_${from}_${to}.csv`, STRIPE_HEADER, rows.map(stripeCsvRow));
+  }));
+  router.get('/stripe-payouts.csv', withPeriod((req, res, { from, to }) => {
+    const rows = isPlatformOrg(req) ? stripePayoutLines(db, from, to) : [];
+    sendCsv(res, `stripe_payouts_${from}_${to}.csv`, PAYOUT_HEADER, rows.map(payoutCsvRow));
+  }));
+  // Обновяване от Stripe — чете оттам и пише само в локалното огледало.
+  let syncing = null;
+  router.post('/stripe/sync', async (req, res) => {
+    if (!isPlatformOrg(req)) return res.status(400).json({ error: 'Stripe е само за централния акаунт' });
+    const stripe = stripeClient();
+    if (!stripe) return res.status(503).json({ error: 'Stripe не е настроен на сървъра' });
+    try {
+      syncing = syncing || syncStripeSafe(db, stripe).finally(() => { syncing = null; });
+      const r = await syncing;
+      res.status(r.ok ? 200 : 502).json(r);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
   return router;
 };
 
-module.exports._test = { period, num, fmtDate, csvLine, bankRows, bankTotals, bankCsvRow, expenseRows, expenseCsvRow };
+module.exports._test = { period, num, fmtDate, csvLine, bankRows, bankTotals, bankCsvRow, expenseRows, expenseCsvRow, stripeCsvRow, payoutCsvRow };
