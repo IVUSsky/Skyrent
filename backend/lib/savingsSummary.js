@@ -16,6 +16,11 @@
 // Цел: остатъкът (purchase_balance_due) по имотите в етап pre_construction —
 // договорът е източникът (виж update_simeonovo_2026-10-20), срокът е най-ранният
 // purchase_balance_due_date.
+//
+// ДДС (Иво, 13.12.2026: „сумата е с ДДС, но аз ще го възстановя"): остатъкът се
+// плаща С ДДС на акта, а ДДС-то (1/6 от сумата при 20 %) се връща от НАП около
+// 3 месеца след това — при имотите с cost_vat_recovered. Затова целта има две
+// числа: „на деня на акта" (сума) и „след връщането на ДДС" (нето).
 
 const { savingsHistory } = require('./savingsHistory');
 
@@ -101,12 +106,16 @@ function buildSavings({ balances, wealth, items = [], exclude = [], properties =
     const срок = dates[0] || null;
     const остава = r2(Math.max(0, сума - общо));
     const месеци = срок ? monthsUntil(now, срок) : null;
+    const ддс_обратно = r2(due.filter(p => Number(p.cost_vat_recovered) === 1)
+      .reduce((s, p) => s + Number(p.purchase_balance_due) / 6, 0));
+    const нето = r2(сума - ддс_обратно);
     цел = {
       име: commonPlace(due.map(p => p.адрес)) || 'Предварителни договори',
       обекти: due.map(p => ({ id: p.id, име: p.адрес, остава: r2(p.purchase_balance_due), срок: p.purchase_balance_due_date || null })),
       сума, срок, остава, месеци,
       нужно_месечно: месеци ? r2(остава / месеци) : (остава > 0 ? остава : 0),
       покрито_pct: сума > 0 ? Math.min(100, Math.round((общо / сума) * 1000) / 10) : null,
+      ддс_обратно, нето, остава_нето: r2(Math.max(0, нето - общо)),
     };
   }
 
@@ -129,7 +138,7 @@ async function savingsSummary(db, { now = new Date(), computeWealth, computeAcco
   let wealth = null;
   try { wealth = computeWealth ? await computeWealth(db) : null; } catch { wealth = null; }
   const items = db.prepare('SELECT * FROM savings_items ORDER BY id').all();
-  const properties = db.prepare(`SELECT id, адрес, purchase_balance_due, purchase_balance_due_date FROM properties
+  const properties = db.prepare(`SELECT id, адрес, purchase_balance_due, purchase_balance_due_date, cost_vat_recovered FROM properties
     WHERE lifecycle_stage = 'pre_construction' AND purchase_balance_due > 0 ORDER BY id`).all();
   const s = buildSavings({ balances, wealth, items, exclude: loadExclude(db), properties, now });
   // История/темпо/прогноза — допълнение: ако се счупи, картата пак показва сумата.
