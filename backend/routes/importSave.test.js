@@ -93,3 +93,60 @@ describe('една сесия на сметка', () => {
       .toEqual({ account_iban: 'BG75FIRMA', closing_balance: 100, period_to: '2026-11-15' });
   });
 });
+
+// 13.12.2026: PDF 01.09–13.12 внесе втори път 250 движения, вече дошли от xlsx —
+// PDF-ът дава деня на плащането, xlsx-ът деня на осчетоводяване (до 6 дни по-късно),
+// и режат името на търговеца различно. Вальор нямаше в нито един от двата.
+describe('същото движение от друг формат (PDF ↔ xlsx)', () => {
+  const pos = (дата, ден, o = {}) => card({
+    дата, контрагент: 'LIDL BALGARIYA EOOD SOFIYA', сума: 9.56, scope: 'personal',
+    основание: `ПОС плащане 9.56 EUR V5411656 LIDL BALGARIYA EOOD SOFIYA 4260***6423 ${ден}.12.2026 Курс:1.000000`, ...o });
+  const posXlsx = (дата, ден, o = {}) => pos(дата, ден, { контрагент: 'LIDL BALGARIYA EOOD',
+    основание: `Транзакции с Карти.;ПОС плащане 9.56 EUR V5411656 LIDL| BALGARIYA EOOD SOFIYA 4260***6423 ${ден}.12.|2026 Курс:1.000000`, ...o });
+  const acc = iban => ({ account: { iban, scope: 'personal' } });
+
+  it('xlsx (осчетоводено 10.12) после PDF (платено 09.12) → PDF редът се пропуска', async () => {
+    await save({ filename: 'move.xlsx', transactions: [posXlsx('2026-12-10', '09')], ...acc('BG34') });
+    const b = await save({ filename: 'statement.pdf', transactions: [pos('2026-12-09', '09')], ...acc('BG34') });
+    expect(b).toMatchObject({ ok: true, saved: 0, skipped: 1 });
+    expect(db.prepare('SELECT COUNT(*) c FROM transactions').get().c).toBe(1);
+  });
+
+  it('друга покупка за същата сума в същия магазин (друг ден на плащане) → записва се', async () => {
+    await save({ filename: 'move.xlsx', transactions: [posXlsx('2026-12-10', '09')], ...acc('BG34') });
+    const b = await save({ filename: 'statement.pdf', transactions: [pos('2026-12-08', '08')], ...acc('BG34') });
+    expect(b).toMatchObject({ saved: 1, skipped: 0 });
+  });
+
+  it('две еднакви покупки в един ден, старият импорт има само едната → едната се записва', async () => {
+    await save({ filename: 'move.xlsx', transactions: [posXlsx('2026-12-10', '09')], ...acc('BG34') });
+    const b = await save({ filename: 'statement.pdf', transactions: [pos('2026-12-09', '09'), pos('2026-12-09', '09', { контрагент: 'LIDL BALGARIYA' })], ...acc('BG34') });
+    expect(b).toMatchObject({ saved: 1, skipped: 1 });
+  });
+
+  it('друга сметка → не е дубликат', async () => {
+    await save({ filename: 'move.xlsx', transactions: [posXlsx('2026-12-10', '09')], ...acc('BG34') });
+    const b = await save({ filename: 'statement.pdf', transactions: [pos('2026-12-09', '09')], ...acc('BG75') });
+    expect(b).toMatchObject({ saved: 1, skipped: 0 });
+  });
+
+  it('вноска по кредит: неделя 20.09 (PDF) ↔ 21.09 (xlsx) → един път', async () => {
+    const loan = (дата, основание) => card({ дата, контрагент: '', сума: 668.23, scope: 'personal', категория: 'вноска', основание });
+    await save({ filename: 'move.xlsx', transactions: [loan('2026-09-21', 'ПОГАСЯВАНЕ НА КРЕДИТ;ПОГАСЯВАНЕ ЛИХВА - 902-1231532/27.11.24')], ...acc('BG34') });
+    const b = await save({ filename: 'statement.pdf', transactions: [loan('2026-09-20', 'ПОГАСЯВАНЕ ЛИХВА - 902-1231532/27.11.24')], ...acc('BG34') });
+    expect(b).toMatchObject({ saved: 0, skipped: 1 });
+  });
+
+  it('месечна такса: същият текст месец по-късно → нова такса', async () => {
+    const fee = (дата) => card({ дата, контрагент: '', сума: 5.11, основание: 'МЕСЕЧНА ТАКСА РС', scope: 'personal' });
+    await save({ filename: 'a.pdf', transactions: [fee('2026-09-30')], ...acc('BG34') });
+    const b = await save({ filename: 'b.pdf', transactions: [fee('2026-10-31')], ...acc('BG34') });
+    expect(b).toMatchObject({ saved: 1, skipped: 0 });
+  });
+
+  it('xlsx и PDF на една сметка, качени заедно → един път', async () => {
+    const b = await save({ filename: 'move.xlsx, statement.pdf', ...acc('BG34'),
+      transactions: [posXlsx('2026-12-10', '09', { source_file: 'move.xlsx' }), pos('2026-12-09', '09', { source_file: 'statement.pdf' })] });
+    expect(b).toMatchObject({ saved: 1, skipped: 1 });
+  });
+});

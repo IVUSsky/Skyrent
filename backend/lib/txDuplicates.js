@@ -87,4 +87,59 @@ function dedupeAcrossImports(transactions) {
   return { unique, duplicates, duplicates_amount };
 }
 
-module.exports = { sameCounterparty, findDuplicatePairs, richness, toEur, dedupeAcrossImports };
+// ── Същото движение от друг формат на извлечението (проверката при импорт) ──
+// PDF и xlsx на ProBanking дават РАЗЛИЧНА дата на едно и също движение (картите:
+// денят на плащането ↔ денят на осчетоводяване, до 6 дни по-късно; превод в
+// неделя: 20.09 ↔ 21.09) и режат текста на различни места („LIDL BALGARIYA EOOD
+// SOFIYA" / „LIDL BALGARIYA EOOD", „m Hotel Amsterdam" / „Booking.co m Hotel
+// Amsterdam"). Вальор не винаги има. На 13.12.2026 PDF за 01.09–13.12 внесе
+// втори път 250 движения, вече дошли от xlsx — проверката „същата дата + същото
+// име" не хвана нито едно.
+
+// Картово плащане / теглене: последните 4 цифри на картата + сумата и валутата +
+// денят на плащането — от основанието, без интервали и „|" (двата формата ги
+// слагат на различни места: „4260***642|3 20.09.|2026" / „4260***6423 20.09. 2026").
+// Търси се след „плащане/теглене", защото PDF-ът понякога лепи в началото
+// опашката на предишния ред.
+function cardKey(основание) {
+  const f = String(основание || '').replace(/[\s|]+/g, '').toUpperCase();
+  const m = f.match(/(?:ПЛАЩАНЕ|ТЕГЛЕНЕ)(\d[\d.,]*)([A-Z]{3})/);
+  if (!m) return null;
+  const rest = f.slice(m.index + m[0].length);
+  const c = rest.match(/\*{2,}(\d{4})/);
+  if (!c) return null;
+  const d = rest.slice(c.index + c[0].length).match(/(\d{2})\.(\d{2})\.(\d{4})/);
+  if (!d) return null;
+  return `${c[1]}|${d[1]}.${d[2]}.${d[3]}|${m[1].replace(/,/g, '')}${m[2]}`;
+}
+
+const dayNum = d => Date.parse(String(d || '').slice(0, 10)) / 864e5;
+
+// Контрагент, срязан на различно място: празен, едно и също име, или едното
+// започва с другото (без интервали и препинателни знаци).
+function looseSameCounterparty(a, b) {
+  const x = squash(a), y = squash(b);
+  if (!x || !y || x.startsWith(y) || y.startsWith(x)) return true;
+  return sameCounterparty(a, b);
+}
+
+// a — вече записан ред, b — нов; посоката и сумата са проверени преди това.
+//  • карта: ключът от основанието е същият, до 7 дни разлика;
+//  • иначе (преводи, такси): до 3 дни разлика, основанието на единия се съдържа
+//    в другото, но НЕ е еднакво (еднакъв текст в различни дни = две реални
+//    движения, напр. две месечни такси), и контрагентът е съвместим.
+function sameMovementShifted(a, b) {
+  const dd = Math.abs(dayNum(a.дата) - dayNum(b.дата));
+  if (!(dd <= 7)) return false;
+  const ka = cardKey(a.основание), kb = cardKey(b.основание);
+  if (ka || kb) return !!ka && ka === kb;
+  if (dd > 3) return false;
+  const oa = squash(a.основание), ob = squash(b.основание);
+  if (oa === ob) return dd === 0 && looseSameCounterparty(a.контрагент, b.контрагент);
+  const [short, long] = oa.length <= ob.length ? [oa, ob] : [ob, oa];
+  if (short.length < 8 || !long.includes(short)) return false;
+  return looseSameCounterparty(a.контрагент, b.контрагент);
+}
+
+module.exports = { sameCounterparty, findDuplicatePairs, richness, toEur, dedupeAcrossImports,
+  cardKey, sameMovementShifted, looseSameCounterparty };
