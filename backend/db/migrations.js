@@ -233,6 +233,8 @@ function runTenantMigrations(db) {
   // Период на извлечението (от PDF „Период: дд.мм.гггг - дд.мм.гггг“) → котва за салдото
   try { db.exec("ALTER TABLE import_sessions ADD COLUMN period_from TEXT");         console.log('Migration: added import_sessions.period_from'); } catch(_) {}
   try { db.exec("ALTER TABLE import_sessions ADD COLUMN period_to TEXT");           console.log('Migration: added import_sessions.period_to'); } catch(_) {}
+  // Висящи към крайното салдо на извлечението (lib/statementPending): JSON масив с id на транзакции.
+  try { db.exec("ALTER TABLE import_sessions ADD COLUMN pending_json TEXT");        console.log('Migration: added import_sessions.pending_json'); } catch(_) {}
   // Вальор (PDF дата) до „Дата и час“ (xlsx) — картовите плащания се разминават с 1–4 дни → дубликати
   try { db.exec("ALTER TABLE transactions ADD COLUMN вальор TEXT");                 console.log('Migration: added transactions.вальор'); } catch(_) {}
 

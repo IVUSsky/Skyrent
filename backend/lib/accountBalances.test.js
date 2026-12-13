@@ -117,3 +117,36 @@ describe('движенията след котвата', () => {
     expect(acc().balance).toBe(100);
   });
 });
+
+describe('висящи към крайното салдо', () => {
+  // Пример от 13.12.2026: извлечението към 13.12 (неделя) няма авторизациите от
+  // 11–13.12 и превода от 13.12 — в xlsx ги има, банката още не ги е осчетоводила.
+  it('висящите от другото качване се вадят от крайното салдо', () => {
+    const xlsx = session({ month_from: '2026-12' });
+    const a1 = tx(xlsx, '2026-12-11', 'Дт', 89.55, { контрагент: 'LIDL', основание: 'Авторизация: ПОС Плащане 89.55 EUR LIDL' }).lastInsertRowid;
+    const a2 = tx(xlsx, '2026-12-13', 'Дт', 145, { контрагент: 'ЛУИС КАРОЛ', основание: 'ИВО 5Б' }).lastInsertRowid;
+    tx(xlsx, '2026-12-10', 'Дт', 30, { контрагент: 'BILLA', основание: 'ПОС плащане 30.00' });   // осчетоводено — в салдото е
+    const pdf = session({ month_from: '2026-09', opening: 45826.01, closing: 37583.39, period_from: '2026-09-01', period_to: '2026-12-13' });
+    db.prepare('UPDATE import_sessions SET pending_json = ? WHERE id = ?').run(JSON.stringify([a1, a2]), pdf);
+    const a = acc();
+    expect(a.opening_source).toBe('statement_closing');
+    expect(a.balance).toBe(37348.84);
+    expect(a.висящи).toEqual({ брой: 2, сума: -234.55 });
+  });
+
+  it('без списък с висящи — крайното салдо както е', () => {
+    const pdf = session({ month_from: '2026-09', opening: 1, closing: 500, period_from: '2026-09-01', period_to: '2026-12-13' });
+    tx(pdf, '2026-12-12', 'Дт', 10);
+    expect(acc().balance).toBe(500);
+    expect(acc().висящи).toBeNull();
+  });
+
+  it('при две качвания на едно извлечение котвата е по-новото (то носи висящите)', () => {
+    const xlsx = session({ month_from: '2026-12' });
+    const p = tx(xlsx, '2026-12-12', 'Дт', 54.4, { контрагент: 'TECHNOPOLIS', основание: 'Авторизация: ПОС Плащане 54.40' }).lastInsertRowid;
+    session({ month_from: '2026-09', opening: 1, closing: 26457.27, period_from: '2026-09-01', period_to: '2026-12-13' });
+    const again = session({ month_from: '2026-09', opening: 1, closing: 26457.27, period_from: '2026-09-01', period_to: '2026-12-13' });
+    db.prepare('UPDATE import_sessions SET pending_json = ? WHERE id = ?').run(JSON.stringify([p]), again);
+    expect(acc().balance).toBe(26402.87);
+  });
+});

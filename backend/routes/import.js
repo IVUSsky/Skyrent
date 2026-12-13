@@ -2,6 +2,7 @@ const express = require('express');
 const { matchTenant } = require('../lib/tenantNameMatch');
 const { rentMonthFromReason } = require('../lib/rentMonth');
 const { sameCounterparty, findDuplicatePairs, sameMovementShifted, authTwins } = require('../lib/txDuplicates');
+const { statementComplete, pendingAtClose, inPendingWindow, parsePending, effDate: pendingEffDate } = require('../lib/statementPending');
 const { reconcileInvoices } = require('../lib/invoiceReconcile');
 const { orgContext } = require('../db/db');
 const multer = require('multer');
@@ -674,6 +675,10 @@ module.exports = function(db) {
         месец=CASE WHEN property_id IS NULL AND ? IS NOT NULL THEN COALESCE(?, месец) ELSE месец END
         WHERE id=?`);
 
+      const selectOtherSessionRows = db.prepare(`SELECT t.id, t.дата, t.вальор FROM transactions t
+        JOIN import_sessions s ON s.id = t.session_id WHERE s.account_iban = ? AND t.session_id != ?`);
+      const setSessionPending = db.prepare('UPDATE import_sessions SET pending_json = ? WHERE id = ?');
+
       const doImport = db.transaction(() => {
        const sessionIds = [];
        for (const [key, groupTx] of groups) {
@@ -690,11 +695,13 @@ module.exports = function(db) {
         );
         const session_id    = sessionResult.lastInsertRowid;
         sessionIds.push(session_id);
+        const covered = new Set(); // редове от базата, разпознати в този файл
 
         for (const tx of groupTx) {
           // Deduplication check
           const dup = dups.find(tx, { iban: acc?.iban || key || null, sessionId: session_id });
           if (dup) {
+            if (dup.id != null) covered.add(dup.id);
             skipped++;
             if (dup.id != null && !String(dup.контрагент || '').trim() && String(tx.контрагент || '').trim()) {
               const pid = tx.property_id || null;
@@ -784,6 +791,14 @@ module.exports = function(db) {
               );
             }
           }
+        }
+
+        // Висящи към крайното салдо (lib/statementPending): само за пълно извлечение с период.
+        if (acc?.iban && acc?.closingBalance != null && acc?.periodTo &&
+            statementComplete({ opening: acc.openingBalance, closing: acc.closingBalance, rows: groupTx })) {
+          const cands = selectOtherSessionRows.all(acc.iban, session_id);
+          const pendingIds = pendingAtClose({ candidates: cands, covered, periodFrom: acc.periodFrom, periodTo: acc.periodTo });
+          if (pendingIds.length) setSessionPending.run(JSON.stringify(pendingIds), session_id);
         }
        }
         return sessionIds;
@@ -1508,6 +1523,55 @@ module.exports = function(db) {
       relinked,
     };
   }
+
+  // PATCH /transactions/:id/session {session_id} — премества реда в друго качване на
+  // СЪЩАТА сметка. Повод (13.12.2026): второто от две еднакви тегления по 400 € (23.10)
+  // беше върнато с отделно качване и проверката между качванията (dedupeAcrossImports)
+  // го броеше за повторение на първото. В едно качване двата реда са две плащания.
+  router.patch('/transactions/:id/session', (req, res) => {
+    try {
+      const tx = db.prepare(`SELECT t.id, t.session_id, s.account_iban FROM transactions t
+        LEFT JOIN import_sessions s ON s.id = t.session_id WHERE t.id = ?`).get(req.params.id);
+      if (!tx) return res.status(404).json({ error: 'Няма такава транзакция' });
+      const to = db.prepare('SELECT id, account_iban FROM import_sessions WHERE id = ?').get(Number(req.body?.session_id));
+      if (!to) return res.status(400).json({ error: 'Няма такова качване' });
+      if (!tx.account_iban || to.account_iban !== tx.account_iban) {
+        return res.status(400).json({ error: 'Качването е на друга сметка' });
+      }
+      db.prepare('UPDATE transactions SET session_id = ? WHERE id = ?').run(to.id, tx.id);
+      res.json({ ok: true, id: tx.id, from: tx.session_id, to: to.id });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // PUT /sessions/:id/pending {ids} — висящите към крайното салдо на извлечение,
+  // внесено преди да се пазят автоматично (виж lib/statementPending). Само редове на
+  // същата сметка от други качвания, датирани в последните 7 дни на периода.
+  router.put('/sessions/:id/pending', (req, res) => {
+    try {
+      const s = db.prepare('SELECT id, account_iban, period_from, period_to, closing_balance, pending_json FROM import_sessions WHERE id = ?').get(req.params.id);
+      if (!s) return res.status(404).json({ error: 'Няма такова качване' });
+      if (s.closing_balance == null || !s.period_to || !s.account_iban) {
+        return res.status(400).json({ error: 'Качването няма крайно салдо и период' });
+      }
+      const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Number.isInteger))];
+      const rows = ids.length ? db.prepare(`SELECT t.id, t.session_id, t.дата, t.вальор, t.operation, t.сума, s.account_iban
+        FROM transactions t LEFT JOIN import_sessions s ON s.id = t.session_id
+        WHERE t.id IN (${ids.map(() => '?').join(',')})`).all(...ids) : [];
+      const bad = ids.filter(id => {
+        const t = rows.find(r => r.id === id);
+        return !t || t.account_iban !== s.account_iban || t.session_id === s.id ||
+          !inPendingWindow(pendingEffDate(t), s.period_from, s.period_to);
+      });
+      if (bad.length) return res.status(400).json({ error: 'Тези редове не са висящи за това извлечение', ids: bad });
+      db.prepare('UPDATE import_sessions SET pending_json = ? WHERE id = ?').run(ids.length ? JSON.stringify(ids) : null, s.id);
+      const net = rows.reduce((a, t) => a + (t.operation === 'Кт' ? 1 : -1) * (Number(t.сума) || 0), 0);
+      res.json({ ok: true, session_id: s.id, previous: parsePending(s.pending_json), pending: ids, нето: Math.round(net * 100) / 100 });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // DELETE /transactions/:id — изтрий конкретна транзакция с cascade на свързани records
   router.delete('/transactions/:id', (req, res) => {

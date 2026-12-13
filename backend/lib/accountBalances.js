@@ -18,6 +18,7 @@
 // dedupeAcrossImports (същата логика като годишния отчет).
 
 const { dedupeAcrossImports } = require('./txDuplicates');
+const { parsePending } = require('./statementPending');
 
 const RATE = 1.95583;
 // Движение без валута: до 31.12.2025 е в лева, след това в евро (както го
@@ -53,6 +54,7 @@ function anchorsFor(iban, sessions, baselines) {
         source: 'statement_closing', date: s.period_to, amount: Number(s.closing_balance),
         amountEur: toEurAt(s.closing_balance, s.account_currency || 'EUR', s.period_to),
         inclusive: false, rank: 1, session_id: s.id,
+        pendingIds: parsePending(s.pending_json), // висящи към крайното салдо — вади ги
       });
     }
   }
@@ -65,7 +67,8 @@ function anchorsFor(iban, sessions, baselines) {
       inclusive: true, rank: 0, session_id: firstOpening.id,
     });
   }
-  out.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.rank - a.rank);
+  // при еднаква дата и вид — по-новото качване (може да носи списък с висящи)
+  out.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.rank - a.rank || (b.session_id || 0) - (a.session_id || 0));
   return out;
 }
 
@@ -73,7 +76,7 @@ function computeAccountBalances(db, now = new Date()) {
   const allSessions = db.prepare(`
     SELECT id, account_iban, account_scope, account_currency,
            opening_balance, closing_balance, month_from, month_to,
-           period_from, period_to, imported_at, filename
+           period_from, period_to, imported_at, filename, pending_json
     FROM import_sessions
     WHERE account_iban IS NOT NULL
     ORDER BY month_from ASC, imported_at ASC
@@ -92,7 +95,7 @@ function computeAccountBalances(db, now = new Date()) {
     const anchor = anchorsFor(iban, sessions, baselines)[0] || null;
 
     let balance = null, lastTxDate = null, txCount = 0, duplicates = 0, source = null;
-    let opening = null, openingAsOf = null;
+    let opening = null, openingAsOf = null, pendingNet = 0, pendingCount = 0;
 
     if (anchor) {
       source = anchor.source;
@@ -109,13 +112,18 @@ function computeAccountBalances(db, now = new Date()) {
       const from = String(anchor.date || '1970-01-01').slice(0, 10);
       const isAfter = t => (anchor.inclusive ? t.дата >= from : t.дата > from);
       const after = unique.filter(isAfter);
+      // Висящи: в базата са (дата ≤ котвата), но не и в крайното салдо → вадят се.
+      const pendIds = new Set(anchor.pendingIds || []);
+      const pending = pendIds.size ? unique.filter(t => pendIds.has(t.id) && !isAfter(t)) : [];
+      pendingNet = pending.reduce((s, t) => s + (t.operation === 'Кт' ? 1 : t.operation === 'Дт' ? -1 : 0) * toEurAt(t.сума, t.currency, t.дата), 0);
+      pendingCount = pending.length;
       let kt = 0, dt = 0;
       for (const t of after) {
         const eur = toEurAt(t.сума, t.currency, t.дата);
         if (t.operation === 'Кт') kt += eur;
         else if (t.operation === 'Дт') dt += eur;
       }
-      balance = anchor.amountEur + kt - dt;
+      balance = anchor.amountEur + pendingNet + kt - dt;
       txCount = after.length;
       duplicates = rows.filter(isAfter).length - after.length; // само тези след котвата
       lastTxDate = after.length ? after[after.length - 1].дата : from;
@@ -148,6 +156,7 @@ function computeAccountBalances(db, now = new Date()) {
       duplicates_skipped: duplicates,
       needs_baseline: balance === null,
       sessions_count: sessions.length,
+      висящи: pendingCount ? { брой: pendingCount, сума: r2(pendingNet) } : null,
     });
   }
 

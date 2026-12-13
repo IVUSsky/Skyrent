@@ -189,6 +189,7 @@ export default function SavingsCard() {
                   <div className="text-slate-800 sm:truncate">{row.име}</div>
                   <div className="text-xs text-slate-500 sm:truncate">
                     {row.източник === 'на живо' ? 'на живо' : `${row.източник}, към ${bgDate(row.към_дата)}`}
+                    {row.висящи && <span className="text-slate-500">, без {row.висящи.брой} неосчетоводени ({fmt(row.висящи.сума)} €)</span>}
                     {stale && <span className="ml-1.5 font-medium" style={{ color: VERDICT.warn }}>отпреди {age} дни, {row.вид === 'банка' ? 'качи извлечение' : 'обнови салдото'}</span>}
                     {row.бележка ? <span className="hidden sm:inline text-slate-400"> ({row.бележка})</span> : null}
                   </div>
