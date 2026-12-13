@@ -54,4 +54,37 @@ function findDuplicatePairs(rows) {
   return pairs;
 }
 
-module.exports = { sameCounterparty, findDuplicatePairs, richness, toEur };
+// Едно и също банково движение, внесено в два импорта (припокриващи се
+// извлечения, с различно разкъсано име или дата на плащане ↔ вальор, което е
+// излъгало проверката при импорта) — брои се веднъж. В рамките на една сесия не
+// пипаме: два еднакви превода в един ден са реални.
+// Ключ: посока + сума + име без интервали. Двойник е запис от ДРУГ импорт, когато:
+//  • датата е същата и основанието е същото (един и същ файл, внесен два пъти), или
+//  • датата е до 3 дни встрани (дата на плащане ↔ вальор) и основанието е
+//    записано РАЗЛИЧНО — т.е. същото движение от друг формат на извлечението.
+// Еднакво основание в различни дни = два реални превода (напр. две месечни
+// такси в един месец) — не се пипат.
+// Ползва се от годишния отчет и от салдата по сметки.
+const squash = s => String(s || '').toLowerCase().replace(/[^a-zа-я0-9]+/gi, '');
+function dedupeAcrossImports(transactions) {
+  const seen = new Map(); let duplicates = 0, duplicates_amount = 0;
+  const unique = [];
+  const day = d => Date.parse(String(d || '').slice(0, 10)) / 864e5;
+  for (const t of transactions || []) {
+    const key = [t.operation, (Number(t.сума) || 0).toFixed(2), squash(t.контрагент).slice(0, 12)].join('|');
+    const list = seen.get(key) || [];
+    const osn = String(t.основание || '').trim();
+    const twin = list.find(p => {
+      if (p.paired || p.session_id == null || t.session_id == null || p.session_id === t.session_id) return false;
+      const dd = Math.abs(p.day - day(t.дата));
+      return (dd === 0 && p.osn === osn) || (dd <= 3 && p.osn !== osn);
+    });
+    if (twin) { twin.paired = true; duplicates++; duplicates_amount += toEur(t.сума, t.currency || ((t.месец || String(t.дата || '').slice(0, 7)) < '2026-01' ? 'BGN' : 'EUR')); continue; }
+    list.push({ session_id: t.session_id, day: day(t.дата), osn });
+    seen.set(key, list);
+    unique.push(t);
+  }
+  return { unique, duplicates, duplicates_amount };
+}
+
+module.exports = { sameCounterparty, findDuplicatePairs, richness, toEur, dedupeAcrossImports };

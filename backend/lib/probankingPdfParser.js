@@ -50,6 +50,49 @@ const ACCT_CURRENCY_RE = /Валута\/Currency\s+([A-Z]{3})/;
 // Account IBAN: "IBAN: BG34PRCB92301040957901"
 const ACCT_IBAN_RE     = /IBAN:\s*(BG\d{2}[A-Z]{4}[A-Z0-9]{14,18})/;
 
+// Салдата и периодът от текста на извлечението (без транзакциите).
+//  • Начално: „Начално САЛДО/Balance Forwarded36 229.8370 859.39КТ“ (евро+лева,
+//    до 25.09.2026) или „…Forwarded9 157.96КТ“ (само евро, от 26.09.2026).
+//  • Крайно: „КРАЙНО САЛДО28 148.4955 053.66КТ“ или „КРАЙНО САЛДО21 910.85КТ“.
+//    При двойния формат се взима първото ненулево (сметката с движения).
+//  • Период: „Период: 01.10.2026 - 15.11.2026“ → към коя дата е крайното салдо.
+// Двойният формат се пробва пръв: единичният регекс не хваща слепени две суми,
+// защото улавянето почва веднага след текста.
+// До 13.12.2026 единичният формат не се четеше → крайното салдо липсваше и
+// салдото на фирмената сметка в приложението беше −1 310 € при реални 21 910,85 €.
+function statementBalances(text, accountCurrency) {
+  const num = x => parseFloat(String(x).replace(/\s/g, ''));
+  const pick = (eur, bgn) => (accountCurrency === 'BGN' && bgn != null ? bgn : eur);
+
+  let openingBalance = null;
+  const open2 = text.match(/Начално\s*САЛДО[^\d]*([\d ]+\.\d{2})([\d ]+\.\d{2})(КТ|ДТ)/);
+  if (open2) openingBalance = pick(num(open2[1]), num(open2[2])) * (open2[3] === 'КТ' ? 1 : -1);
+  if (openingBalance === null) {
+    const one = text.match(/Начално\s*САЛДО[^\d]*([\d ]+\.\d{2})\s*(КТ|ДТ)/);
+    if (one) openingBalance = num(one[1]) * (one[2] === 'КТ' ? 1 : -1);
+  }
+
+  let closingBalance = null;
+  const closeRegex = /КРАЙНО\s*САЛДО([\d ]+\.\d{2})([\d ]+\.\d{2})(КТ|ДТ)/g;
+  let m;
+  while ((m = closeRegex.exec(text)) !== null) {
+    const eur = num(m[1]), bgn = num(m[2]);
+    if (eur > 0 || bgn > 0) { closingBalance = pick(eur, bgn) * (m[3] === 'КТ' ? 1 : -1); break; }
+  }
+  if (closingBalance === null) {
+    const one = text.match(/КРАЙНО\s*САЛДО([\d ]+\.\d{2})\s*(КТ|ДТ)/);
+    if (one) closingBalance = num(one[1]) * (one[2] === 'КТ' ? 1 : -1);
+  }
+
+  const per = text.match(/Период:\s*(\d{2})\.(\d{2})\.(\d{4})\s*-\s*(\d{2})\.(\d{2})\.(\d{4})/);
+  return {
+    openingBalance,
+    closingBalance,
+    periodFrom: per ? `${per[3]}-${per[2]}-${per[1]}` : null,
+    periodTo:   per ? `${per[6]}-${per[5]}-${per[4]}` : null,
+  };
+}
+
 /**
  * @param {Buffer} buffer PDF buffer
  * @returns {Promise<{transactions: Array, unknownTenants: Array, accountCurrency: string}>}
@@ -63,15 +106,8 @@ async function parseProBankingPdf(buffer) {
   const accountCurrency = curMatch ? curMatch[1] : 'EUR';
   const ibanMatch = data.text.match(ACCT_IBAN_RE);
   const accountIban = ibanMatch ? ibanMatch[1] : null;
-  // Opening balance: "Начално САЛДО/Balance Forwarded36 229.8370 859.39КТ"
-  const openMatch = data.text.match(/Начално\s*САЛДО[^\d]*([\d ]+\.\d{2})([\d ]+\.\d{2})(КТ|ДТ)/);
-  let openingBalance = null;
-  if (openMatch) {
-    const eur = parseFloat(openMatch[1].replace(/\s/g, ''));
-    const bgn = parseFloat(openMatch[2].replace(/\s/g, ''));
-    const sign = openMatch[3] === 'КТ' ? 1 : -1;
-    openingBalance = (accountCurrency === 'BGN' ? bgn : eur) * sign;
-  }
+  const { openingBalance, closingBalance: closingFromText, periodFrom, periodTo } =
+    statementBalances(data.text, accountCurrency);
 
   // Walk lines, group into records
   const records = [];
@@ -140,24 +176,9 @@ async function parseProBankingPdf(buffer) {
     if (tx) transactions.push(tx);
   }
 
-  // Closing balance: extract directly from "КРАЙНО САЛДО" line (по-точно).
-  // Pattern: "КРАЙНО САЛДО28 148.4955 053.66КТ"
-  // Fallback: compute = opening + sum(Кт) - sum(Дт).
-  let closingBalance = null;
-  const closeRegex = /КРАЙНО\s*САЛДО([\d ]+\.\d{2})([\d ]+\.\d{2})(КТ|ДТ)/g;
-  let m, firstNonZero = null;
-  while ((m = closeRegex.exec(data.text)) !== null) {
-    const eur = parseFloat(m[1].replace(/\s/g, ''));
-    const bgn = parseFloat(m[2].replace(/\s/g, ''));
-    const sign = m[3] === 'КТ' ? 1 : -1;
-    if (eur > 0 || bgn > 0) {
-      firstNonZero = { eur, bgn, sign };
-      break;
-    }
-  }
-  if (firstNonZero) {
-    closingBalance = (accountCurrency === 'BGN' ? firstNonZero.bgn : firstNonZero.eur) * firstNonZero.sign;
-  } else if (openingBalance !== null) {
+  // Крайното салдо — от реда „КРАЙНО САЛДО“; ако го няма: начално + Кт − Дт.
+  let closingBalance = closingFromText;
+  if (closingBalance === null && openingBalance !== null) {
     let kt = 0, dt = 0;
     for (const t of transactions) {
       if (t.operation === 'Кт') kt += Number(t.сума) || 0;
@@ -166,7 +187,7 @@ async function parseProBankingPdf(buffer) {
     closingBalance = Number((openingBalance + kt - dt).toFixed(2));
   }
 
-  return { transactions, unknownTenants, accountCurrency, accountIban, openingBalance, closingBalance };
+  return { transactions, unknownTenants, accountCurrency, accountIban, openingBalance, closingBalance, periodFrom, periodTo };
 }
 
 // Search for an amount+op pattern anywhere in a string. Returns null or
@@ -279,4 +300,4 @@ function recordToTransaction(rec, accountCurrency) {
 
 // AMOUNT_END_RE/matchAmountAnywhere се изнасят за тест — форматът на
 // извлечението се сменя от банката и това трябва да се хваща с тест, не на живо.
-module.exports = { parseProBankingPdf, AMOUNT_END_RE, matchAmountAnywhere };
+module.exports = { parseProBankingPdf, statementBalances, AMOUNT_END_RE, matchAmountAnywhere };

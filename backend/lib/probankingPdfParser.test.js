@@ -61,3 +61,36 @@ describe('сума вътре в ред', () => {
     expect(matchAmountAnywhere('')).toBeNull();
   });
 });
+
+// Салдата и периодът от извлечението. От 26.09.2026 ProCredit печата само
+// сумата в евро и крайното салдо оставаше празно → салдото на сметката в
+// приложението нямаше котва (13.12.2026: −1 310 € при реални 21 910,85 €).
+describe('салдата на извлечението', () => {
+  const { statementBalances } = require('./probankingPdfParser');
+
+  it('нов формат — само евро', () => {
+    const text = 'Период: 01.10.2026 - 15.11.2026\nНачално САЛДО/Balance Forwarded9 157.96КТ\n…\nКРАЙНО САЛДО21 910.85КТ';
+    expect(statementBalances(text, 'EUR')).toEqual({
+      openingBalance: 9157.96, closingBalance: 21910.85, periodFrom: '2026-10-01', periodTo: '2026-11-15',
+    });
+  });
+
+  it('стар формат — евро и лева слепени; взима се валутата на сметката', () => {
+    const text = 'Начално САЛДО/Balance Forwarded36 229.8370 859.39КТ\nКРАЙНО САЛДО28 148.4955 053.66КТ';
+    expect(statementBalances(text, 'EUR')).toMatchObject({ openingBalance: 36229.83, closingBalance: 28148.49 });
+    expect(statementBalances(text, 'BGN')).toMatchObject({ openingBalance: 70859.39, closingBalance: 55053.66 });
+  });
+
+  it('стар формат: нулевото крайно салдо на празна подсметка се прескача', () => {
+    const text = 'КРАЙНО САЛДО0.000.00КТ\nКРАЙНО САЛДО1 000.001 955.83КТ';
+    expect(statementBalances(text, 'EUR').closingBalance).toBe(1000);
+  });
+
+  it('дебитно салдо е отрицателно', () => {
+    expect(statementBalances('КРАЙНО САЛДО150.00ДТ', 'EUR').closingBalance).toBe(-150);
+  });
+
+  it('без салда и период → null', () => {
+    expect(statementBalances('нищо', 'EUR')).toEqual({ openingBalance: null, closingBalance: null, periodFrom: null, periodTo: null });
+  });
+});

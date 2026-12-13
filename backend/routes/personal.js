@@ -7,6 +7,9 @@
 //   3. От съществуваща банкова tx — endpoint POST /income/from-tx/:tx_id.
 
 const express = require('express');
+const { personalSummary, personalTimeline } = require('../lib/personalSummary');
+const { loanBalanceNow } = require('../lib/loanBalance');
+const { computeAccountBalances } = require('../lib/accountBalances');
 
 const INCOME_TYPES = ['заплата', 'управление', 'дивидент', 'лихва_болгар', 'sky_capital', 'друго'];
 
@@ -163,152 +166,12 @@ module.exports = function(db) {
     return { from: `${t}-01`, to: last, label: t };
   }
 
-  // Категории Дт които НЕ са лични разходи а capital flows/loans/инвестиции:
-  // изключват се от "Лични разходи" и се показват отделно в breakdown-а.
-  const NOT_PERSONAL_EXPENSE = ['вноска', 'заем_sky', 'заем_антон', 'инвестиция', 'благородни метали',
-                                 'ремонт', 'ремонт д', 'нап_ддс', 'вътрешен_превод'];
-
-  // BALANCE-NEUTRAL: тези категории представляват pass-through loan движения
-  // (банка/private lender дава кредит → user → Sky или обратно). НЕ са реален
-  // outflow от собствените пари. Изключват се от "Излязох" формулата.
-  // 'заем_антон' = заем от/към Антон (приятел) — round-trip, не expense.
-  // 'вътрешен_превод' = превод между собствени сметки — нито приход, нито разход.
-  const BALANCE_NEUTRAL = ['заем_sky', 'заем_антон', 'кредит_получен', 'вътрешен_превод'];
-
   // ── Period summary ────────────────────────────────────────────────────────
-  // Връща: доходи (по тип), разходи (по категория), нетен cashflow, savings rate.
+  // Доходи (по тип), лични разходи (по категория), капитал, неутрални потоци —
+  // ВСИЧКО В ЕВРО. Сметачът е в lib/personalSummary.js (общ с графиката).
   // Параметри: ?month=YYYY-MM ИЛИ ?from=YYYY-MM-DD&to=YYYY-MM-DD ИЛИ ?months=N
-  //
-  // ВАЖНО за формулата:
-  // - доход_общо = personal_income (заплати, наеми, дивиденти, и т.н.)
-  // - разходи_общо = САМО реални консумативни Дт (изключва loans/capital/инв.)
-  // - капитал_общо = вноски + заеми към Sky + инвестиции (отделно)
-  // - реално_свободно = доход - разходи - капитал
   router.get('/summary', (req, res) => {
-    const { from, to, label } = parsePeriod(req.query);
-
-    const incomeByType = db.prepare(`
-      SELECT тип, валута, SUM(сума) AS total, COUNT(*) AS count
-      FROM personal_income
-      WHERE дата BETWEEN ? AND ?
-      GROUP BY тип, валута
-    `).all(from, to);
-
-    // ВСИЧКИ Дт от personal сметки (от bank transactions)
-    const personalOut = db.prepare(`
-      SELECT категория, currency, SUM(сума) AS total, COUNT(*) AS count
-      FROM transactions
-      WHERE scope='personal' AND operation='Дт'
-        AND дата BETWEEN ? AND ?
-      GROUP BY категория, currency
-    `).all(from, to);
-
-    const manualExp = db.prepare(`
-      SELECT expense_category AS категория, currency, SUM(amount) AS total, COUNT(*) AS count
-      FROM expense_invoices
-      WHERE scope='personal' AND (bank_tx_id IS NULL)
-        AND (invoice_date BETWEEN ? AND ?
-             OR (invoice_date IS NULL AND месец BETWEEN ? AND ?))
-      GROUP BY expense_category, currency
-    `).all(from, to, from.slice(0, 7), to.slice(0, 7));
-
-    const expMap = new Map();
-    const addExp = (rows) => {
-      for (const r of rows) {
-        const key = `${r.категория || '—'}::${r.currency || 'EUR'}`;
-        const existing = expMap.get(key) || { expense_category: r.категория || '—', currency: r.currency || 'EUR', total: 0, count: 0 };
-        existing.total += Number(r.total) || 0;
-        existing.count += Number(r.count) || 0;
-        expMap.set(key, existing);
-      }
-    };
-    addExp(personalOut);
-    addExp(manualExp);
-    const allOutflows = [...expMap.values()].sort((a, b) => b.total - a.total);
-
-    // Раздели на 3:
-    //   1. реални лични разходи
-    //   2. капитал/кредитни вноски/инвестиции (реален outflow)
-    //   3. balance-neutral pass-through (заем_sky от bank loan)
-    const expensesByCat = allOutflows.filter(r =>
-      !NOT_PERSONAL_EXPENSE.includes(r.expense_category) &&
-      !BALANCE_NEUTRAL.includes(r.expense_category));
-    const capitalByCat  = allOutflows.filter(r =>
-      NOT_PERSONAL_EXPENSE.includes(r.expense_category) &&
-      !BALANCE_NEUTRAL.includes(r.expense_category));
-    const neutralByCat  = allOutflows.filter(r =>
-      BALANCE_NEUTRAL.includes(r.expense_category));
-
-    const incomeTotal  = incomeByType.reduce((s, r) => s + (Number(r.total) || 0), 0);
-    const expenseTotal = expensesByCat.reduce((s, r) => s + (Number(r.total) || 0), 0);
-    const capitalTotal = capitalByCat.reduce((s, r) => s + (Number(r.total) || 0), 0);
-    const neutralTotal = neutralByCat.reduce((s, r) => s + (Number(r.total) || 0), 0);
-    const cashflow     = incomeTotal - expenseTotal;
-    const realFree     = incomeTotal - expenseTotal - capitalTotal; // НЕ изважда neutral
-
-    const settingsRow = db.prepare("SELECT value FROM settings WHERE key='savings_target_pct'").get();
-    const targetPct = settingsRow ? Number(settingsRow.value) || 0 : 30;
-    const targetAmount = Number(((incomeTotal * targetPct) / 100).toFixed(2));
-    const savingsRate = incomeTotal > 0 ? Number(((cashflow / incomeTotal) * 100).toFixed(2)) : null;
-
-    // Инвестирано за периода — разбивка по източник
-    const invGoldRow = db.prepare(`
-      SELECT SUM(обща_сума) AS total, COUNT(*) AS count
-      FROM gold_investments
-      WHERE дата BETWEEN ? AND ? AND тип='покупка' AND метал='gold'
-    `).get(from, to);
-    const invSilverRow = db.prepare(`
-      SELECT SUM(обща_сума) AS total, COUNT(*) AS count
-      FROM gold_investments
-      WHERE дата BETWEEN ? AND ? AND тип='покупка' AND метал='silver'
-    `).get(from, to);
-    const invBulgarRow = db.prepare(`
-      SELECT SUM(сума) AS total, COUNT(*) AS count
-      FROM bulgar_transactions
-      WHERE дата BETWEEN ? AND ? AND тип='влог'
-    `).get(from, to);
-    // Trading 212 + други брокери от bank transactions с категория='инвестиция'
-    const invBrokerRow = db.prepare(`
-      SELECT SUM(сума) AS total, COUNT(*) AS count
-      FROM transactions
-      WHERE operation='Дт' AND категория='инвестиция'
-        AND дата BETWEEN ? AND ?
-    `).get(from, to);
-
-    const invBreakdown = [
-      { източник: 'Bulgar Capital', сума: invBulgarRow?.total || 0, брой: invBulgarRow?.count || 0 },
-      { източник: 'Злато',          сума: invGoldRow?.total   || 0, брой: invGoldRow?.count   || 0 },
-      { източник: 'Сребро',         сума: invSilverRow?.total || 0, брой: invSilverRow?.count || 0 },
-      { източник: 'Брокери (T212/др.)', сума: invBrokerRow?.total || 0, брой: invBrokerRow?.count || 0 },
-    ].filter(b => b.сума > 0);
-    const invested = invBreakdown.reduce((s, b) => s + b.сума, 0);
-
-    res.json({
-      период: { from, to, label },
-      месец: label,
-      доход_общо:     Number(incomeTotal.toFixed(2)),
-      разходи_общо:   Number(expenseTotal.toFixed(2)),
-      капитал_общо:   Number(capitalTotal.toFixed(2)),
-      неутрален_общо: Number(neutralTotal.toFixed(2)),
-      нетен_cashflow: Number(cashflow.toFixed(2)),
-      реално_свободно: Number(realFree.toFixed(2)),
-      доход_по_тип:           incomeByType,
-      разходи_по_категория:   expensesByCat,
-      капитал_по_категория:   capitalByCat,
-      неутрален_по_категория: neutralByCat,
-      savings: {
-        rate_pct: savingsRate,
-        target_pct: targetPct,
-        нужна_сума: targetAmount,
-        свободно_за_инвестиране: Number(cashflow.toFixed(2)),
-        дисциплина: savingsRate !== null ? (savingsRate >= targetPct ? 'над цел' : 'под цел') : null,
-      },
-      инвестирано_месец: Number(invested.toFixed(2)),
-      инвестирано_по_източник: invBreakdown.map(b => ({
-        ...b,
-        сума: Number(b.сума.toFixed(2)),
-      })),
-    });
+    res.json(personalSummary(db, parsePeriod(req.query)));
   });
 
   // PATCH /loans/:id/external — маркира кредит като плащан externally (от друг)
@@ -330,12 +193,12 @@ module.exports = function(db) {
     for (const loan of loans) {
       // External-paid loans: skip bank tx-те matching, no payments expected here
       if (loan.paid_external) {
-        result.push({ ...loan, платено: 0, брой_вноски: 0, последна_дата: null, search_key: null });
+        result.push({ ...loan, остатък_днес: loanBalanceNow(loan), платено: 0, брой_вноски: 0, последна_дата: null, search_key: null });
         continue;
       }
       const dog = (loan.договор || '').trim();
       if (!dog) {
-        result.push({ ...loan, платено: 0, брой_вноски: 0, последна_дата: null });
+        result.push({ ...loan, остатък_днес: loanBalanceNow(loan), платено: 0, брой_вноски: 0, последна_дата: null });
         continue;
       }
       // Извлечи числов част от договора (напр. "902-1212686" → "1212686")
@@ -356,6 +219,7 @@ module.exports = function(db) {
 
       result.push({
         ...loan,
+        остатък_днес: loanBalanceNow(loan),
         платено: Number(платено.toFixed(2)),
         брой_вноски: payments.length,
         първа_вноска: първа?.дата || null,
@@ -367,7 +231,8 @@ module.exports = function(db) {
 
     res.json({
       loans: result,
-      общо_дълг:     Number(loans.reduce((s, l) => s + (Number(l.остатък) || 0), 0).toFixed(2)),
+      // остатъкът ДНЕС по погасителния план (въведеният е снимка към balance_date)
+      общо_дълг:     Number(loans.reduce((s, l) => s + (Number(loanBalanceNow(l)) || 0), 0).toFixed(2)),
       общо_месечна:  Number(loans.reduce((s, l) => s + (Number(l.вноска) || 0), 0).toFixed(2)),
       общо_платено:  Number(result.reduce((s, l) => s + l.платено, 0).toFixed(2)),
       общо_вноски:   result.reduce((s, l) => s + l.брой_вноски, 0),
@@ -848,135 +713,11 @@ module.exports = function(db) {
     });
   });
 
-  // GET /accounts/balances → live computed балас per IBAN.
-  // Алгоритъм:
-  //  1. За всеки известен IBAN (от import_sessions) намери най-ранния session с
-  //     opening_balance → опорна точка.
-  //  2. Sum-вай Кт и Дт от ВСИЧКИ tx-те в сесии за този IBAN с дата >= опорната.
-  //  3. balance = opening + Σ Кт − Σ Дт.
-  //
-  // Ако няма session с opening_balance → fallback към latest closing_balance.
-  // Ако и това няма → 0 + поле needs_baseline=true (UI ще покаже бутон Корекция).
+  // GET /accounts/balances → салдо по сметка в EUR. Котва = последното известно
+  // истинско салдо (ръчно / крайно салдо от извлечение / начално салдо), плюс
+  // движенията след нея без дублираните между импортите. Виж lib/accountBalances.
   router.get('/accounts/balances', (req, res) => {
-    const allSessions = db.prepare(`
-      SELECT id, account_iban, account_scope, account_currency,
-             opening_balance, closing_balance, month_from, month_to,
-             imported_at, filename
-      FROM import_sessions
-      WHERE account_iban IS NOT NULL
-      ORDER BY month_from ASC, imported_at ASC
-    `).all();
-
-    // Group sessions by IBAN
-    const byIban = new Map();
-    for (const s of allSessions) {
-      if (!byIban.has(s.account_iban)) byIban.set(s.account_iban, []);
-      byIban.get(s.account_iban).push(s);
-    }
-
-    // Manual baseline overrides от settings.account_baseline (JSON: {iban: {opening, as_of}})
-    const baselineRow = db.prepare("SELECT value FROM settings WHERE key='account_baseline'").get();
-    let baselines = {};
-    if (baselineRow) { try { baselines = JSON.parse(baselineRow.value); } catch {} }
-
-    const accounts = [];
-    for (const [iban, sessions] of byIban) {
-      const latestSession = sessions[sessions.length - 1];
-      const earliestWithOpening = sessions.find(s => s.opening_balance != null);
-      const manualBaseline = baselines[iban];
-
-      let opening = null;
-      let asOfDate = null;
-      let opSource = null;
-      if (manualBaseline?.opening != null) {
-        opening = Number(manualBaseline.opening);
-        asOfDate = manualBaseline.as_of || sessions[0]?.month_from;
-        opSource = 'manual';
-      } else if (earliestWithOpening) {
-        opening = Number(earliestWithOpening.opening_balance);
-        asOfDate = earliestWithOpening.month_from || `${earliestWithOpening.month_from}-01`;
-        opSource = 'pdf_opening';
-      } else if (latestSession.closing_balance != null) {
-        opening = Number(latestSession.closing_balance);
-        asOfDate = latestSession.month_to;
-        opSource = 'pdf_closing_fallback';
-      }
-
-      // Всичко в EUR. Opening: manual baseline се въвежда в EUR; PDF opening е
-      // във валутата на сметката (BGN сметки от 2025 → конвертирай).
-      const RATE = 1.95583;
-      const sessCur = (latestSession.account_currency || 'EUR').toUpperCase();
-      let openingEur = opening;
-      if (opening !== null && opSource !== 'manual' && sessCur === 'BGN') openingEur = opening / RATE;
-
-      let balance = openingEur;
-      let lastTxDate = asOfDate;
-      let txCount = 0;
-      if (opening !== null && opSource !== 'pdf_closing_fallback') {
-        const sessIds = sessions.map(s => s.id);
-        const placeholders = sessIds.map(() => '?').join(',');
-        // ВАЖНО: ползваме дата > as_of (не >=), за да третираме baseline като
-        // "балансът в края на as_of date" — tx-те ON as_of date вече са включени
-        // в baseline и не се броят втори път. За PDF opening (typically date на
-        // statement start) използваме >= за да броим включително тази дата.
-        const cmp = opSource === 'manual' ? '>' : '>=';
-        // ВАЖНО: per-транзакционна валутна конверсия (BGN÷1.95583)! Сметки,
-        // пресичащи BG→EUR прехода (2026-01), имат смесени валути — сурово
-        // сумиране на "сума" дава безсмислено салдо.
-        const sumRow = db.prepare(`
-          SELECT
-            COALESCE(SUM(CASE WHEN operation='Кт' THEN
-              (CASE WHEN UPPER(COALESCE(currency,'BGN'))='BGN' THEN сума/${RATE} ELSE сума END)
-              ELSE 0 END), 0) AS kt,
-            COALESCE(SUM(CASE WHEN operation='Дт' THEN
-              (CASE WHEN UPPER(COALESCE(currency,'BGN'))='BGN' THEN сума/${RATE} ELSE сума END)
-              ELSE 0 END), 0) AS dt,
-            COUNT(*) AS cnt,
-            MAX(дата) AS last_date
-          FROM transactions
-          WHERE session_id IN (${placeholders})
-            AND дата ${cmp} ?
-        `).get(...sessIds, asOfDate || '1970-01-01');
-        balance = openingEur + (Number(sumRow.kt) || 0) - (Number(sumRow.dt) || 0);
-        lastTxDate = sumRow.last_date || asOfDate;
-        txCount = sumRow.cnt;
-      }
-
-      // Staleness: на колко дни са данните (тихо замръзнало салдо = главният
-      // източник на "парите не отговарят")
-      const lastD = lastTxDate || asOfDate;
-      const daysStale = lastD ? Math.max(0, Math.floor((Date.now() - new Date(String(lastD).slice(0, 10))) / 86400000)) : null;
-
-      accounts.push({
-        iban,
-        scope: latestSession.account_scope,
-        currency: 'EUR', // салдата са нормализирани в EUR (вкл. BGN истории)
-        balance: balance !== null ? Number(balance.toFixed(2)) : null,
-        opening: opening !== null ? Number(opening.toFixed(2)) : null,
-        opening_as_of: asOfDate,
-        opening_source: opSource,
-        as_of: lastTxDate,
-        days_stale: daysStale,
-        tx_count: txCount,
-        needs_baseline: opening === null,
-        sessions_count: sessions.length,
-      });
-    }
-
-    accounts.sort((a, b) => (b.balance || 0) - (a.balance || 0));
-
-    const totals = accounts.reduce((acc, a) => {
-      const k = a.scope || 'unknown';
-      if (a.balance !== null) acc[k] = (acc[k] || 0) + a.balance;
-      return acc;
-    }, {});
-
-    res.json({
-      акаунти: accounts,
-      общо_personal: Number((totals.personal || 0).toFixed(2)),
-      общо_business: Number((totals.business || 0).toFixed(2)),
-      общо: Number(Object.values(totals).reduce((s, v) => s + v, 0).toFixed(2)),
-    });
+    res.json(computeAccountBalances(db));
   });
 
   // POST /accounts/baseline { iban, opening, as_of }
@@ -1047,34 +788,10 @@ module.exports = function(db) {
   });
 
   // GET /summary/timeline?months=12 → месечни суми за последните N месеца
+  // Тренд по месеци — същият сметач като /summary (преди броеше всички лични
+  // разходни записи, вкл. заемите към Скай и вноските, и смесваше лв с €).
   router.get('/summary/timeline', (req, res) => {
-    const months = Math.min(60, Math.max(1, Number(req.query.months) || 12));
-    const incomeRows = db.prepare(`
-      SELECT strftime('%Y-%m', дата) AS месец, SUM(сума) AS total
-      FROM personal_income
-      WHERE дата >= date('now', ?)
-      GROUP BY месец
-      ORDER BY месец ASC
-    `).all(`-${months} months`);
-    const expenseRows = db.prepare(`
-      SELECT месец, SUM(amount) AS total
-      FROM expense_invoices
-      WHERE scope='personal' AND месец >= strftime('%Y-%m', date('now', ?))
-      GROUP BY месец
-      ORDER BY месец ASC
-    `).all(`-${months} months`);
-
-    const byMonth = new Map();
-    for (const r of incomeRows)  byMonth.set(r.месец, { месец: r.месец, доход: Number(r.total) || 0, разход: 0 });
-    for (const r of expenseRows) {
-      const e = byMonth.get(r.месец) || { месец: r.месец, доход: 0, разход: 0 };
-      e.разход = Number(r.total) || 0;
-      byMonth.set(r.месец, e);
-    }
-    const list = [...byMonth.values()]
-      .sort((a, b) => a.месец.localeCompare(b.месец))
-      .map(r => ({ ...r, нетно: Number((r.доход - r.разход).toFixed(2)) }));
-    res.json(list);
+    res.json(personalTimeline(db, req.query.months));
   });
 
   // GET /debug/duplicates — намира групи tx с еднаква дата+сума+operation

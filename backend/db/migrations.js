@@ -230,6 +230,11 @@ function runTenantMigrations(db) {
   try { db.exec("ALTER TABLE import_sessions ADD COLUMN opening_balance REAL");     console.log('Migration: added import_sessions.opening_balance'); } catch(_) {}
   try { db.exec("ALTER TABLE import_sessions ADD COLUMN closing_balance REAL");     console.log('Migration: added import_sessions.closing_balance'); } catch(_) {}
   try { db.exec("ALTER TABLE import_sessions ADD COLUMN account_currency TEXT");    console.log('Migration: added import_sessions.account_currency'); } catch(_) {}
+  // Период на извлечението (от PDF „Период: дд.мм.гггг - дд.мм.гггг“) → котва за салдото
+  try { db.exec("ALTER TABLE import_sessions ADD COLUMN period_from TEXT");         console.log('Migration: added import_sessions.period_from'); } catch(_) {}
+  try { db.exec("ALTER TABLE import_sessions ADD COLUMN period_to TEXT");           console.log('Migration: added import_sessions.period_to'); } catch(_) {}
+  // Вальор (PDF дата) до „Дата и час“ (xlsx) — картовите плащания се разминават с 1–4 дни → дубликати
+  try { db.exec("ALTER TABLE transactions ADD COLUMN вальор TEXT");                 console.log('Migration: added transactions.вальор'); } catch(_) {}
 
   // ── Investments module: precious metals (gold, silver, platinum) ──────
   // Tables are named gold_* for historical reasons but contain a 'метал'

@@ -1,5 +1,6 @@
 const express = require('express');
 const { renovationByProperty, renoTotal } = require('../lib/renovationCosts');
+const { loanBalanceNow } = require('../lib/loanBalance');
 module.exports = function(db) {
   const router = express.Router();
 
@@ -14,7 +15,8 @@ module.exports = function(db) {
     const наем_год = активен_наем * 12;
 
     // Loan metrics
-    const total_debt = loans.reduce((sum, l) => sum + (l['остатък'] || 0), 0);
+    // Остатъкът днес по погасителния план — въведеният е снимка към balance_date
+    const total_debt = loans.reduce((sum, l) => sum + (loanBalanceNow(l) || 0), 0);
     const total_вноска = loans.reduce((sum, l) => sum + (l['вноска'] || 0), 0);
 
     // Asset base: use market_val if set, otherwise покупна+ремонт (вкл. ремонтни фактури)
