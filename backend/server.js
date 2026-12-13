@@ -437,6 +437,23 @@ async function main() {
     console.error('Failed to register chat-learner cron:', e.message);
   }
 
+  // ─── Stripe огледало (плащания, такси, преводи) — на всеки 6 часа ──────────
+  // Само чете от Stripe; пише в stripe_balance_txns / stripe_payouts на org 1.
+  {
+    const { getStripe } = require('./routes/payments');
+    const { syncStripeSafe } = require('./lib/stripeSync');
+    const runStripeSync = () => {
+      const s = getStripe();
+      if (!s) return;
+      syncStripeSafe(orgMain, s).then(r => {
+        if (r.ok) console.log(`[stripeSync] ${r.txns} движения, ${r.payouts} превода (${r.linked_payouts} нови разбивки)`);
+        else console.error('[stripeSync] грешка:', r.error);
+      });
+    };
+    setTimeout(runStripeSync, 3 * 60 * 1000);
+    setInterval(runStripeSync, 6 * 60 * 60 * 1000);
+  }
+
   // ─── SEPA Autopay daily cron ──────────────────────────────────────────────
   // Each day at boot + every 24h, charge users whose autopay_day matches today.
   const { runAutopayCharges } = require('./lib/autopayCron');

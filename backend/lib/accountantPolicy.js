@@ -37,6 +37,8 @@ const WRITE_RULES = [
   ['POST', /^\/api\/invoices\/\d+\/mark-paid$/],
   ['POST', /^\/api\/invoices\/\d+\/unmark-paid$/],
   ['POST', /^\/api\/announcements\/\d+\/(dismiss|interest)$/],
+  // Обновяване на огледалото от Stripe — чете оттам, пише само локалния кеш.
+  ['POST', /^\/api\/accounting\/stripe\/sync$/],
 ];
 
 const under = (url, p) => url === p || url.startsWith(p + '/');
