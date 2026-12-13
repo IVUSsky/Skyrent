@@ -1,6 +1,7 @@
 // Отчети. GET /api/reports/annual?year=2026 — годишен отчет по фирмените сметки.
 const express = require('express');
 const { buildAnnualReport } = require('../lib/annualReport');
+const { loanBalanceNow } = require('../lib/loanBalance');
 
 // Движенията по фирмените сметки — общи със счетоводния раздел (lib/companyTransactions.js).
 const { readJsonSetting, companyTransactions } = require('../lib/companyTransactions');
@@ -18,7 +19,8 @@ module.exports = function (db) {
       const { rows, source, ibans } = companyTransactions(db, `${year - 1}-01-01`, `${year}-12-31`);
       const properties = db.prepare('SELECT id, адрес, vat_exempt FROM properties').all();
       const contracts = db.prepare("SELECT property_id, status, monthly_rent, currency, kind FROM contracts WHERE status='active'").all();
-      const loans = db.prepare('SELECT * FROM loans').all();
+      // остатък_calc = остатъкът днес по погасителния план (въведеният е снимка)
+      const loans = db.prepare('SELECT * FROM loans').all().map(l => ({ ...l, остатък_calc: loanBalanceNow(l) }));
       const issuer = readJsonSetting(db, 'issuer') || {};
 
       const report = buildAnnualReport({ year, transactions: rows, properties, contracts, loans, issuer });

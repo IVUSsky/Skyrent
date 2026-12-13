@@ -1,30 +1,7 @@
 const express = require('express');
 
-/**
- * Calculates current loan balance using standard amortization:
- * B(k) = B0 * (1+r)^k  -  PMT * ((1+r)^k - 1) / r
- * where B0 = balance at balance_date, r = monthly rate, k = months elapsed
- */
-function calcCurrentBalance(остатък, вноска, лихва, balance_date) {
-  if (!остатък || !вноска || !лихва || !balance_date) return остатък || 0;
-
-  const r = лихва / 100 / 12;
-  const now = new Date();
-  const from = new Date(balance_date);
-
-  // months elapsed since balance_date
-  const k = Math.max(0,
-    (now.getFullYear() - from.getFullYear()) * 12 +
-    (now.getMonth() - from.getMonth())
-  );
-
-  if (k === 0) return остатък;
-  if (r === 0) return Math.max(0, остатък - вноска * k);
-
-  const factor = Math.pow(1 + r, k);
-  const current = остатък * factor - вноска * (factor - 1) / r;
-  return Math.max(0, Math.round(current * 100) / 100);
-}
+// Остатък днес по погасителния план — общ за всички места (lib/loanBalance.js)
+const { calcCurrentBalance } = require('../lib/loanBalance');
 
 const BGN_RATE = 1.95583;
 const toEur = (amount, currency) => {

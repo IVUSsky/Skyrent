@@ -20,6 +20,7 @@ const INCOME_LABEL = {
   дивидент:      'Дивидент',
   лихва_болгар:  'Лихва (Болгар Капитал)',
   sky_capital:   'Sky Capital',
+  наем_брой:     'Наем в брой',
   друго:         'Друго',
 }
 
@@ -505,7 +506,9 @@ export default function PersonalBudget() {
               <span className="text-gray-400">
                 @ {a.as_of} · {a.tx_count} tx
                 {a.opening_source === 'manual' && ' · ръчно baseline'}
+                {a.opening_source === 'statement_closing' && ` · от крайното салдо на извлечение ${a.opening_as_of}`}
                 {a.opening_source === 'pdf_opening' && ` · от opening на ${a.opening_as_of}`}
+                {a.duplicates_skipped > 0 && ` · ${a.duplicates_skipped} дубл. пропуснати`}
                 {a.opening_source === 'pdf_closing_fallback' && ` · от closing на ${a.opening_as_of}`}
               </span>
               {a.needs_baseline && (
@@ -642,7 +645,10 @@ export default function PersonalBudget() {
                     <div className="text-xs text-gray-500">{l.договор}</div>
                   </td>
                   <td className="py-1.5 text-gray-700">{l.кредитополучател}</td>
-                  <td className="py-1.5 text-right font-medium text-rose-700">{fmt(l.остатък)}</td>
+                  <td className="py-1.5 text-right font-medium text-rose-700"
+                      title={l.остатък_днес != null && l.balance_date ? `по погасителния план; въведен ${fmt(l.остатък)} към ${l.balance_date}` : undefined}>
+                    {fmt(l.остатък_днес ?? l.остатък)}
+                  </td>
                   <td className="py-1.5 text-right text-gray-700">{fmt(l.вноска)}</td>
                   <td className="py-1.5 text-right font-medium text-emerald-700">
                     {l.paid_external ? <span className="text-gray-400 text-xs">N/A (външен)</span> : fmt(l.платено)}
@@ -753,6 +759,7 @@ export default function PersonalBudget() {
               <Line type="monotone" dataKey="доход" stroke="#10b981" strokeWidth={2} name="Доход" dot={{ r: 3 }}/>
               <Line type="monotone" dataKey="разход" stroke="#ef4444" strokeWidth={2} name="Разход" dot={{ r: 3 }}/>
               <Line type="monotone" dataKey="нетно" stroke="#3b82f6" strokeWidth={2.5} name="Спестено (нетно)" dot={{ r: 4 }}/>
+              <Line type="monotone" dataKey="след_вноски" stroke="#8b5cf6" strokeWidth={2} strokeDasharray="5 4" name="След вноските по кредити" dot={{ r: 3 }}/>
             </LineChart>
           </ResponsiveContainer>
         )}

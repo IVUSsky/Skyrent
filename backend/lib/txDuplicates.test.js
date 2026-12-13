@@ -1,4 +1,4 @@
-const { sameCounterparty, findDuplicatePairs } = require('./txDuplicates');
+const { sameCounterparty, findDuplicatePairs, dedupeAcrossImports } = require('./txDuplicates');
 
 describe('един и същ платец', () => {
   it('различен регистър на кирилица (двата експорта на ProBanking)', () => {
@@ -85,5 +85,37 @@ describe('двойки от двоен импорт', () => {
       { id: 2, дата: '2026-09-02', operation: 'Дт', контрагент: 'ЕЛЕКТРОХОЛД ПРОДАЖБИ', сума: 48.2, currency: 'EUR' },
     ];
     expect(findDuplicatePairs(rows)).toHaveLength(1);
+  });
+});
+
+// Дубликати между импортите (годишният отчет и салдата по сметки).
+// 13.12.2026: xlsx с „Дата и час" внесе 72 движения, които вече бяха от PDF-а
+// с вальора си — картовите плащания се разминават с 1–4 дни.
+describe('дубликати между импортите', () => {
+  const t = (id, session_id, дата, сума, o = {}) =>
+    ({ id, session_id, дата, сума, operation: 'Дт', контрагент: 'IKEA', основание: 'ПОС', currency: 'EUR', ...o });
+
+  it('същото плащане от две сесии, до 3 дни разлика и различно основание → един път', () => {
+    const r = dedupeAcrossImports([t(1, 1, '2026-11-17', 80), t(2, 2, '2026-11-19', 80, { основание: 'ПОС плащане 80.00 EUR' })]);
+    expect(r.unique.map(x => x.id)).toEqual([1]);
+    expect(r.duplicates).toBe(1);
+    expect(r.duplicates_amount).toBe(80);
+  });
+
+  it('в една и съща сесия две еднакви плащания са истински', () => {
+    expect(dedupeAcrossImports([t(1, 1, '2026-11-17', 80), t(2, 1, '2026-11-17', 80)]).unique).toHaveLength(2);
+  });
+
+  it('повече от 3 дни разлика → различни плащания', () => {
+    expect(dedupeAcrossImports([t(1, 1, '2026-11-10', 80), t(2, 2, '2026-11-17', 80, { основание: 'друго' })]).unique).toHaveLength(2);
+  });
+
+  it('ръчните записи без сесия никога не са дубликат', () => {
+    expect(dedupeAcrossImports([t(1, null, '2026-11-17', 80), t(2, 2, '2026-11-17', 80)]).unique).toHaveLength(2);
+  });
+
+  it('сумата на дубликатите е в евро (лев до 2026)', () => {
+    const r = dedupeAcrossImports([t(1, 1, '2025-11-17', 195.583, { currency: 'BGN' }), t(2, 2, '2025-11-18', 195.583, { currency: 'BGN', основание: 'x' })]);
+    expect(r.duplicates_amount).toBeCloseTo(100, 6);
   });
 });

@@ -20,15 +20,24 @@ module.exports = function(db) {
   // Контрагентът НЕ е в SQL-а: двата експорта на ProBanking го пишат различно
   // („ПЕТЯ СТОЙКОВА" / „Петя Стойкова", празен / „Danaya Daneva") — сравнява се
   // нормализирано в JS (sameCounterparty), иначе всеки превод влиза два пъти.
+  // Дата ↔ вальор: PDF извлечението дава вальора, xlsx експортът — „Дата и час"
+  // (картовите плащания са 1–4 дни по-рано). На 13.12.2026 един xlsx внесе 72
+  // вече заведени движения втори път. Затова xlsx редът пази и вальора си, а
+  // проверката търси съвпадение по коя да е от двете дати, в двете посоки.
   const DEDUP_SQL =
     `SELECT id, контрагент, property_id FROM transactions
-       WHERE дата=? AND operation=?
+       WHERE (дата=? OR вальор=?) AND operation=?
          AND ABS((CASE WHEN UPPER(COALESCE(currency,'BGN'))='BGN'
                        THEN сума/${DEDUP_RATE} ELSE сума END) - ?) < 0.05`;
   const findDup = (stmt, tx) => {
     if (!tx.дата) return null;
-    const rows = stmt.all(tx.дата, tx.operation || '', toEur(tx.сума, tx.currency));
-    return rows.find(r => sameCounterparty(r.контрагент, tx.контрагент)) || null;
+    const dates = [...new Set([tx.дата, tx.вальор].filter(Boolean))];
+    for (const d of dates) {
+      const rows = stmt.all(d, d, tx.operation || '', toEur(tx.сума, tx.currency));
+      const hit = rows.find(r => sameCounterparty(r.контрагент, tx.контрагент));
+      if (hit) return hit;
+    }
+    return null;
   };
   const isDup = (stmt, tx) => !!findDup(stmt, tx);
 
@@ -80,7 +89,9 @@ module.exports = function(db) {
       'h&m','zara','decathlon',
       'netflix','spotify','apple.com/bill','google',
     ];
-    const isHousehold = operation === 'Дт' && HOUSEHOLD_KW.some(kw => kontLower.includes(kw) || osnLower.includes(kw));
+    // Само по ЛИЧНА сметка. По фирмената карта IKEA/Практикер/Google са разходи на
+    // фирмата (обзавеждане, Google Workspace на Скай) — до 12.2026 ставаха „лични".
+    const isHousehold = operation === 'Дт' && defaultScope === 'personal' && HOUSEHOLD_KW.some(kw => kontLower.includes(kw) || osnLower.includes(kw));
 
     if (operation === 'Кт') {
       if (isDeposit) {
@@ -216,6 +227,7 @@ module.exports = function(db) {
       дата, контрагент, контрагент_iban, контрагент_bic, основание,
       сума, operation, категория, property_id, месец, rule_id, validated, currency, scope,
       matched_by,
+      вальор: rawTx.вальор || null,
     };
   }
 
@@ -257,6 +269,7 @@ module.exports = function(db) {
     const cIban = findCol(h => h.includes('сметка на контрагента') || h === 'iban на контрагента');
     const cOsn  = findCol(h => h.startsWith('основание'));
     const cAcct = findCol(h => h === 'iban');                           // IBAN на сметката (само при „всички сметки")
+    const cVal  = findCol(h => h === 'вальор');                         // датата, с която PDF-ът пише движението
     const C = {
       date: cDate >= 0 ? cDate : 0, cur: cCur, amt: cAmt >= 0 ? cAmt : 4, op: cOp >= 0 ? cOp : 7,
       bic: cBic >= 0 ? cBic : 9, name: cName >= 0 ? cName : 10, iban: cIban >= 0 ? cIban : 11, osn: cOsn >= 0 ? cOsn : 12,
@@ -284,6 +297,12 @@ module.exports = function(db) {
         } catch {}
       }
       if (!дата) continue;
+      let вальор = null;
+      if (cVal >= 0 && row[cVal]) {
+        const v = row[cVal];
+        if (v instanceof Date && !isNaN(v)) вальор = `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+        else { const vm = String(v).match(/(\d{2})\.(\d{2})\.(\d{4})/); if (vm) вальор = `${vm[3]}-${vm[2]}-${vm[1]}`; }
+      }
 
       const суmaRaw = row[C.amt];
       const сума = typeof суmaRaw === 'number'
@@ -301,6 +320,7 @@ module.exports = function(db) {
         сума,
         operation:       String(row[C.op]   || '').trim(),
         currency:        C.cur >= 0 && row[C.cur] ? String(row[C.cur]).trim().toUpperCase() : undefined,
+        вальор:          вальор && вальор !== дата ? вальор : null,
       }, ctx);
       if (tx) transactions.push(tx);
     }
@@ -330,6 +350,7 @@ module.exports = function(db) {
   async function parsePdfBuffer(buffer, tenantMap, rules, defaultScope = 'business', tenants = []) {
     const bank = await detectPdfBank(buffer);
     let rawTx, accountIban = null, openingBalance = null, closingBalance = null, accountCurrency = null;
+    let periodFrom = null, periodTo = null;
     if (bank === 'unicredit') {
       const { parseUniCreditPdf } = require('../lib/unicreditPdfParser');
       const r = await parseUniCreditPdf(buffer);
@@ -342,6 +363,7 @@ module.exports = function(db) {
       rawTx = r.transactions; accountIban = r.accountIban;
       openingBalance = r.openingBalance; closingBalance = r.closingBalance;
       accountCurrency = r.accountCurrency;
+      periodFrom = r.periodFrom || null; periodTo = r.periodTo || null;
     }
 
     const transactions   = [];
@@ -352,7 +374,7 @@ module.exports = function(db) {
       const tx = enrichTransaction(r, ctx);
       if (tx) transactions.push(tx);
     }
-    return { transactions, unknownTenants, accountIban, openingBalance, closingBalance, accountCurrency };
+    return { transactions, unknownTenants, accountIban, openingBalance, closingBalance, accountCurrency, periodFrom, periodTo };
   }
 
   // Чете account_scope_map от settings.
@@ -384,13 +406,19 @@ module.exports = function(db) {
 
     // Втори pass само ако account scope е personal — пре-парсваме с този default.
     if (accountScope === 'personal') {
-      const previous = { openingBalance: result.openingBalance, closingBalance: result.closingBalance, accountCurrency: result.accountCurrency };
+      const previous = { openingBalance: result.openingBalance, closingBalance: result.closingBalance, accountCurrency: result.accountCurrency,
+                         periodFrom: result.periodFrom, periodTo: result.periodTo };
       if (isPdf) result = await parsePdfBuffer(file.buffer, tenantMap, rules, 'personal', tenants);
       else       result = parseBuffer(file.buffer, tenantMap, rules, 'personal', tenants);
       result.openingBalance ??= previous.openingBalance;
       result.closingBalance ??= previous.closingBalance;
       result.accountCurrency ??= previous.accountCurrency;
+      result.periodFrom ??= previous.periodFrom;
+      result.periodTo ??= previous.periodTo;
     }
+    // Всеки ред носи сметката си — при няколко файла наведнъж /save прави
+    // отделна импорт сесия за всяка сметка (иначе салдата се смесват).
+    if (iban) for (const t of result.transactions) t.account_iban = iban;
     result.accountIban = iban;
     result.accountScope = accountScope || 'business';
     result.accountKnown = !!accountScope;
@@ -417,7 +445,7 @@ module.exports = function(db) {
       const rules = loadRules();
       const parsed = await parseFile(req.file, normMap, rules, loadTenants());
       let { transactions, unknownTenants, accountIban, accountScope, accountKnown,
-            openingBalance, closingBalance, accountCurrency } = parsed;
+            openingBalance, closingBalance, accountCurrency, periodFrom, periodTo } = parsed;
       const dupCheck = db.prepare(DEDUP_SQL);
       transactions = transactions.map(tx => ({
         ...tx,
@@ -426,7 +454,7 @@ module.exports = function(db) {
       const dupCount = transactions.filter(t => t.is_duplicate).length;
       res.json({ transactions, unknownTenants, dupCount,
                  account: { iban: accountIban, scope: accountScope, known: accountKnown,
-                            openingBalance, closingBalance, currency: accountCurrency } });
+                            openingBalance, closingBalance, currency: accountCurrency, periodFrom, periodTo } });
     } catch (err) {
       console.error('Parse error:', err);
       res.status(500).json({ error: err.message });
@@ -453,12 +481,21 @@ module.exports = function(db) {
       for (const file of req.files) {
         try {
           const { transactions, unknownTenants, accountIban, accountScope, accountKnown,
-                  openingBalance, closingBalance, accountCurrency } = await parseFile(file, normMap, rules, tenants);
+                  openingBalance, closingBalance, accountCurrency, periodFrom, periodTo } = await parseFile(file, normMap, rules, tenants);
           allTx      = allTx.concat(transactions);
           allUnknown = allUnknown.concat(unknownTenants.filter(u => !allUnknown.some(x => x.контрагент === u.контрагент)));
-          if (accountIban && !accounts.some(a => a.iban === accountIban)) {
-            accounts.push({ iban: accountIban, scope: accountScope, known: accountKnown,
-                            openingBalance, closingBalance, currency: accountCurrency });
+          if (accountIban) {
+            const info = { iban: accountIban, scope: accountScope, known: accountKnown,
+                           openingBalance, closingBalance, currency: accountCurrency, periodFrom, periodTo,
+                           filename: file.originalname };
+            const i = accounts.findIndex(a => a.iban === accountIban);
+            // Няколко файла от една сметка (xlsx + PDF, или две извлечения) →
+            // пазим този с крайно салдо и най-късен край на периода: той е
+            // котвата на салдото (lib/accountBalances).
+            const better = (n, o) => n.closingBalance != null && n.periodTo &&
+              (o.closingBalance == null || !o.periodTo || n.periodTo > o.periodTo);
+            if (i < 0) accounts.push(info);
+            else if (better(info, accounts[i])) accounts[i] = info;
           }
         } catch(e) {
           errors.push(`${file.originalname}: ${e.message}`);
@@ -484,23 +521,33 @@ module.exports = function(db) {
   // ── POST /save ─────────────────────────────────────────────
   router.post('/save', (req, res) => {
     try {
-      const { filename, transactions, account } = req.body;
+      const { filename, transactions, account, accounts } = req.body;
       if (!transactions || !Array.isArray(transactions)) {
         return res.status(400).json({ error: 'transactions array required' });
       }
 
-      const months     = transactions.map(t => t.месец).filter(Boolean).sort();
-      const month_from = months[0] || null;
-      const month_to   = months[months.length - 1] || null;
+      // Една импорт сесия = една сметка. При няколко файла от различни сметки
+      // (лична + фирмена наведнъж) всичко отиваше в сесията на първата сметка →
+      // фирмените движения се броят в салдото на личната и изпадат от годишния
+      // отчет на фирмата (13.12.2026). Групираме по сметката на реда.
+      const accList = Array.isArray(accounts) && accounts.length ? accounts : (account ? [account] : []);
+      const groups = new Map();
+      for (const tx of transactions) {
+        const key = tx.account_iban || account?.iban || '';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(tx);
+      }
+      const accountFor = (key) => accList.find(a => a && a.iban && a.iban === key)
+        || (groups.size === 1 ? account : null) || (key ? { iban: key } : null);
 
       const insertSession = db.prepare(`
-        INSERT INTO import_sessions (filename, tx_count, month_from, month_to, account_iban, account_scope, opening_balance, closing_balance, account_currency)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO import_sessions (filename, tx_count, month_from, month_to, account_iban, account_scope, opening_balance, closing_balance, account_currency, period_from, period_to)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       const insertTx = db.prepare(`
-        INSERT INTO transactions (session_id, дата, контрагент, основание, сума, operation, категория, property_id, месец, validated, rule_id, currency, scope)
-        VALUES (@session_id, @дата, @контрагент, @основание, @сума, @operation, @категория, @property_id, @месец, @validated, @rule_id, @currency, @scope)
+        INSERT INTO transactions (session_id, дата, контрагент, основание, сума, operation, категория, property_id, месец, validated, rule_id, currency, scope, вальор)
+        VALUES (@session_id, @дата, @контрагент, @основание, @сума, @operation, @категория, @property_id, @месец, @validated, @rule_id, @currency, @scope, @вальор)
       `);
 
       // Check for duplicate (валутно-осъзнато — виж DEDUP_SQL горе)
@@ -549,16 +596,23 @@ module.exports = function(db) {
         WHERE id=?`);
 
       const doImport = db.transaction(() => {
+       const sessionIds = [];
+       for (const [key, groupTx] of groups) {
+        const acc = accountFor(key);
+        const months     = groupTx.map(t => t.месец).filter(Boolean).sort();
         const sessionResult = insertSession.run(
-          filename || 'upload.xlsx', transactions.length, month_from, month_to,
-          account?.iban || null, account?.scope || null,
-          account?.openingBalance != null ? Number(account.openingBalance) : null,
-          account?.closingBalance != null ? Number(account.closingBalance) : null,
-          account?.currency || null
+          (groups.size > 1 && acc?.filename) || filename || 'upload.xlsx', groupTx.length,
+          months[0] || null, months[months.length - 1] || null,
+          acc?.iban || null, acc?.scope || null,
+          acc?.openingBalance != null ? Number(acc.openingBalance) : null,
+          acc?.closingBalance != null ? Number(acc.closingBalance) : null,
+          acc?.currency || null,
+          acc?.periodFrom || null, acc?.periodTo || null
         );
         const session_id    = sessionResult.lastInsertRowid;
+        sessionIds.push(session_id);
 
-        for (const tx of transactions) {
+        for (const tx of groupTx) {
           // Deduplication check
           const dup = findDup(dupCheck, tx);
           if (dup) {
@@ -586,6 +640,7 @@ module.exports = function(db) {
             rule_id:    tx.rule_id    || null,
             currency:   tx.currency   || (tx.дата >= '2026-01-01' ? 'EUR' : 'BGN'),
             scope:      txScope,
+            вальор:     tx.вальор     || null,
           });
           saved++;
 
@@ -650,14 +705,16 @@ module.exports = function(db) {
             }
           }
         }
-        return session_id;
+       }
+        return sessionIds;
       });
 
-      const session_id = doImport();
+      const sessionIds = doImport();
+      const session_id = sessionIds[0] || null;
       // Новите преводи „наем"/„депозит" покриват ли неплатени фактури → платени
       let reconciled = 0;
       try { reconciled = reconcileInvoices(db, {}).changes.length; } catch (e) { console.warn('reconcile after import failed:', e.message); }
-      res.json({ ok: true, session_id, saved, skipped, enriched, reconciled });
+      res.json({ ok: true, session_id, session_ids: sessionIds, saved, skipped, enriched, reconciled });
     } catch (err) {
       console.error('Save error:', err);
       res.status(500).json({ error: err.message });

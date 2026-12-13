@@ -58,6 +58,16 @@ describe('напомняния за наем', () => {
   });
 });
 
+describe('банков импорт', () => {
+  // 13.12.2026: вальорът (дата от PDF) до „Дата и час" (xlsx) — проверката за
+  // дубликати и вмъкването на движенията разчитат на колоната; периодът на
+  // извлечението е котвата на салдото по сметка.
+  it('колоните на движенията и импорт сесиите', () => {
+    expect(columns(db, 'transactions')).toContain('вальор');
+    expect(columns(db, 'import_sessions')).toEqual(expect.arrayContaining(['period_from', 'period_to', 'closing_balance', 'account_currency']));
+  });
+});
+
 describe('повторно пускане', () => {
   it('миграциите минават два пъти без грешка и без да трият данни', () => {
     const before = db.prepare('SELECT COUNT(*) c FROM smart_devices').get().c;

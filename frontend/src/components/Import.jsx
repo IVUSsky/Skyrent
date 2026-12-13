@@ -1037,19 +1037,25 @@ function ImportTab({ API, onSaved }) {
   const handleSave = () => {
     if (!transactions.length) return
     setSaving(true)
-    // Изпрати първата сметка с пълна info (balance + iban + scope). При multi-file
-    // backend ще ползва тази инфо за всичкия импорт session.
-    const account = parsedAccounts[0] ? {
-      iban:            parsedAccounts[0].iban,
-      scope:           parsedAccounts[0].scope,
-      openingBalance:  parsedAccounts[0].openingBalance,
-      closingBalance:  parsedAccounts[0].closingBalance,
-      currency:        parsedAccounts[0].currency,
+    // Всяка сметка с пълната си info (салдо + период + iban + scope). Backend-ът
+    // прави по една импорт сесия на сметка (по account_iban на реда), иначе при
+    // няколко файла наведнъж всичко отиваше в сесията на първата сметка.
+    const accInfo = a => a ? {
+      iban:            a.iban,
+      scope:           a.scope,
+      openingBalance:  a.openingBalance,
+      closingBalance:  a.closingBalance,
+      currency:        a.currency,
+      periodFrom:      a.periodFrom,
+      periodTo:        a.periodTo,
+      filename:        a.filename,
     } : null
+    const account = accInfo(parsedAccounts[0])
+    const accounts = parsedAccounts.map(accInfo)
     apiFetch(`${API}/api/import/save`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename: fileNames.join(', '), transactions, account }),
+      body: JSON.stringify({ filename: fileNames.join(', '), transactions, account, accounts }),
     })
       .then(r => r.json())
       .then(data => {

@@ -66,20 +66,7 @@ const PERSONAL_ONLY_CATEGORIES = new Set([
   'приход_друг', 'разход_друг',
 ]);
 
-function calcCurrentBalance(остатък, вноска, лихва, balance_date) {
-  if (!остатък || !вноска || !лихва || !balance_date) return остатък || 0;
-  const r = лихва / 100 / 12;
-  const now = new Date();
-  const from = new Date(balance_date);
-  const k = Math.max(0,
-    (now.getFullYear() - from.getFullYear()) * 12 +
-    (now.getMonth() - from.getMonth())
-  );
-  if (k === 0) return остатък;
-  if (r === 0) return Math.max(0, остатък - вноска * k);
-  const factor = Math.pow(1 + r, k);
-  return Math.max(0, Math.round((остатък * factor - вноска * (factor - 1) / r) * 100) / 100);
-}
+const { calcCurrentBalance } = require('../lib/loanBalance');
 
 /**
  * Forward amortization schedule.
