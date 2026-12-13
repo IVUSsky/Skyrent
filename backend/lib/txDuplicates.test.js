@@ -1,4 +1,4 @@
-const { sameCounterparty, findDuplicatePairs, dedupeAcrossImports } = require('./txDuplicates');
+const { sameCounterparty, findDuplicatePairs, dedupeAcrossImports, cardKey, sameMovementShifted } = require('./txDuplicates');
 
 describe('един и същ платец', () => {
   it('различен регистър на кирилица (двата експорта на ProBanking)', () => {
@@ -117,5 +117,71 @@ describe('дубликати между импортите', () => {
   it('сумата на дубликатите е в евро (лев до 2026)', () => {
     const r = dedupeAcrossImports([t(1, 1, '2025-11-17', 195.583, { currency: 'BGN' }), t(2, 2, '2025-11-18', 195.583, { currency: 'BGN', основание: 'x' })]);
     expect(r.duplicates_amount).toBeCloseTo(100, 6);
+  });
+});
+
+// 13.12.2026: PDF за 01.09–13.12 внесе втори път 250 движения, вече дошли от
+// xlsx — датата е изместена (плащане ↔ осчетоводяване), текстът срязан другояче.
+// Низовете са реални (ProBanking, двата формата).
+describe('същото движение от друг формат (проверката при импорт)', () => {
+  const PDF_PARADISE = 'ПОС плащане 1.00 EUR 85634501 PARAD ISE CENTER SOFIA 4260***6423 20.09. 2026 Курс:1.000000';
+  const XLSX_PARADISE = 'Транзакции с Карти.;ПОС плащане 1.00 EUR 85634501 PARAD|ISE CENTER SOFIA 4260***6423 20.09.|2026 Курс:1.000000';
+  const XLSX_PARADISE_2 = 'Транзакции с Карти.;ПОС плащане 1.00 EUR 85634502 PARAD|ISE CENTER SOFIA 4260***6423 24.09.|2026 Курс:1.000000';
+  const row = (дата, основание, контрагент = '') => ({ дата, основание, контрагент });
+
+  it('ключ на картата: един и същ в PDF и xlsx', () => {
+    expect(cardKey(PDF_PARADISE)).toBe('6423|20.09.2026|1.00EUR');
+    expect(cardKey(XLSX_PARADISE)).toBe('6423|20.09.2026|1.00EUR');
+  });
+
+  it('ключ: теглене от банкомат и авторизация с „Karta ***4208"', () => {
+    expect(cardKey('Транзакции с Карти.;ATM теглене 2000.00 EUR A2800072 PR|OCREDIT BANK SOFIA 4260***6423 24.0|9.2026 21:20:53'))
+      .toBe('6423|24.09.2026|2000.00EUR');
+    expect(cardKey('Авторизация: ПОС Плащане 54.40 EUR TECHNOPOLIS BULGARIA EA SOFIYA BG Karta ***4208 12.12.2026 14:58:38'))
+      .toBe('4208|12.12.2026|54.40EUR');
+  });
+
+  it('ключ: опашката на предишния ред в началото (PDF) не обърква датата', () => {
+    expect(cardKey('23:36 Курс:1.000000Транзакции с Карти. ATM теглене 400.00 EUR RFIB0063 FIB _ATM_RFIB0063 4260***6423 23.10.20 26 14:23:3'))
+      .toBe('6423|23.10.2026|400.00EUR');
+  });
+
+  it('ключ: преводите нямат', () => {
+    expect(cardKey('ПОГАСЯВАНЕ ЛИХВА - 902-1212686/22.03.24')).toBeNull();
+    expect(cardKey('')).toBeNull();
+  });
+
+  it('карта: денят на плащането (PDF) ↔ денят на осчетоводяване (xlsx), различно име → същото', () => {
+    expect(sameMovementShifted(row('2026-09-23', XLSX_PARADISE, 'PARAD ISE CENTER'), row('2026-09-20', PDF_PARADISE, 'PARAD ISE CENTER SOFIA'))).toBe(true);
+  });
+
+  it('карта: друго плащане в същия магазин (друг ден) → различно', () => {
+    expect(sameMovementShifted(row('2026-09-28', XLSX_PARADISE_2), row('2026-09-20', PDF_PARADISE))).toBe(false);
+  });
+
+  it('карта: друга карта → различно', () => {
+    expect(sameMovementShifted(row('2026-09-21', XLSX_PARADISE.replace('6423', '4208')), row('2026-09-20', PDF_PARADISE))).toBe(false);
+  });
+
+  it('превод: неделя 20.09 (PDF) ↔ понеделник 21.09 (xlsx), PDF-ът е срязал основанието → същото', () => {
+    expect(sameMovementShifted(
+      row('2026-09-21', 'ПОГАСЯВАНЕ НА КРЕДИТ;ПОГАСЯВАНЕ ГЛАВНИЦА - 902-1231532/27.11.24'),
+      row('2026-09-20', 'ПОГАСЯВАНЕ ГЛАВНИЦА - 902-'))).toBe(true);
+  });
+
+  it('такса: еднакъв текст в различни дни → две такси', () => {
+    expect(sameMovementShifted(row('2026-09-30', 'МЕСЕЧНА ТАКСА РС'), row('2026-10-01', 'МЕСЕЧНА ТАКСА РС'))).toBe(false);
+  });
+
+  it('превод: друг получател → различно', () => {
+    expect(sameMovementShifted(
+      row('2026-12-05', ';МЕСЕЧНА ТАКСА СЧЕТОВОДНО ОБСЛУЖВАНЕ|ПОЛУЧАТЕЛ: Н.Д.А.ТАКС КОНСУЛТ ЕООД', 'Н.Д.А.ТАКС КОНСУЛТ ЕООД'),
+      row('2026-12-07', 'МЕСЕЧНА ТАКСА СЧЕТОВОДНО ОБСЛУЖВАНЕ', 'ДРУГА ФИРМА ООД'))).toBe(false);
+  });
+
+  it('превод: повече от 3 дни разлика → различно', () => {
+    expect(sameMovementShifted(
+      row('2026-09-25', 'ПОГАСЯВАНЕ НА КРЕДИТ;ПОГАСЯВАНЕ ЛИХВА - 902-1212686/22.03.24'),
+      row('2026-09-20', 'ПОГАСЯВАНЕ ЛИХВА - 902-1212686/22.03.24'))).toBe(false);
   });
 });
