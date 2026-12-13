@@ -398,6 +398,19 @@ function runTenantMigrations(db) {
   try { db.exec("CREATE INDEX IF NOT EXISTS idx_personal_income_tx ON personal_income(bank_tx_id) WHERE bank_tx_id IS NOT NULL"); } catch(_) {}
   console.log('personal_income table ready');
 
+  // Събрани пари — сметки, които приложението не вижда (брокер на друго име,
+  // друга банка, Revolut). Салдото се обновява ръчно. Виж lib/savingsSummary.
+  db.exec(`CREATE TABLE IF NOT EXISTS savings_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    име TEXT NOT NULL,
+    сума REAL NOT NULL DEFAULT 0,
+    към_дата DATE,
+    бележка TEXT DEFAULT '',
+    включен INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
   // Contract templates & contracts
   db.exec(`CREATE TABLE IF NOT EXISTS contract_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -10,6 +10,8 @@ const express = require('express');
 const { personalSummary, personalTimeline } = require('../lib/personalSummary');
 const { loanBalanceNow } = require('../lib/loanBalance');
 const { computeAccountBalances } = require('../lib/accountBalances');
+const { computeWealth } = require('../lib/wealthSnapshot');
+const { savingsSummary, loadExclude, saveExclude } = require('../lib/savingsSummary');
 
 const INCOME_TYPES = ['заплата', 'управление', 'дивидент', 'лихва_болгар', 'sky_capital', 'друго'];
 
@@ -718,6 +720,76 @@ module.exports = function(db) {
   // движенията след нея без дублираните между импортите. Виж lib/accountBalances.
   router.get('/accounts/balances', (req, res) => {
     res.json(computeAccountBalances(db));
+  });
+
+  // ── Събрани пари срещу остатъка по предварителните договори ──────────────
+  // GET /savings → редове (банки по извлечение, Trading 212 на живо, ръчни),
+  // общо, металите отделно, цел. Виж lib/savingsSummary.
+  router.get('/savings', async (req, res) => {
+    try {
+      res.json(await savingsSummary(db, { computeWealth, computeAccountBalances }));
+    } catch (e) {
+      console.error('savings:', e);
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  const cleanItem = (b, partial) => {
+    const out = {};
+    if (!partial || b.име !== undefined) {
+      const име = String(b.име || '').trim();
+      if (!име) throw new Error('Име е задължително');
+      out.име = име.slice(0, 120);
+    }
+    if (!partial || b.сума !== undefined) {
+      const сума = Number(String(b.сума ?? '').replace(/\s/g, '').replace(',', '.'));
+      if (!Number.isFinite(сума)) throw new Error('Сумата не е число');
+      out.сума = Math.round(сума * 100) / 100;
+    }
+    if (b.към_дата !== undefined) out.към_дата = /^\d{4}-\d{2}-\d{2}$/.test(String(b.към_дата || '')) ? b.към_дата : null;
+    if (b.бележка !== undefined) out.бележка = String(b.бележка || '').slice(0, 500);
+    if (b.включен !== undefined) out.включен = b.включен ? 1 : 0;
+    return out;
+  };
+
+  // POST /savings/items { име, сума, към_дата?, бележка? } — сметка, която приложението не вижда
+  router.post('/savings/items', (req, res) => {
+    try {
+      const it = cleanItem(req.body || {}, false);
+      const r = db.prepare(`INSERT INTO savings_items (име, сума, към_дата, бележка, включен) VALUES (?, ?, ?, ?, ?)`)
+        .run(it.име, it.сума, it.към_дата || new Date().toISOString().slice(0, 10), it.бележка || '', it.включен ?? 1);
+      res.json({ ok: true, id: r.lastInsertRowid });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  // PUT /savings/items/:id { име?, сума?, към_дата?, бележка?, включен? } — ново салдо
+  // без изрична дата → днешна.
+  router.put('/savings/items/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!db.prepare('SELECT id FROM savings_items WHERE id=?').get(id)) return res.status(404).json({ error: 'Няма такъв ред' });
+      const it = cleanItem(req.body || {}, true);
+      if (it.сума !== undefined && it.към_дата === undefined) it.към_дата = new Date().toISOString().slice(0, 10);
+      const keys = Object.keys(it);
+      if (!keys.length) return res.status(400).json({ error: 'Няма какво да се промени' });
+      db.prepare(`UPDATE savings_items SET ${keys.map(k => `${k}=@${k}`).join(', ')}, updated_at=CURRENT_TIMESTAMP WHERE id=@id`).run({ ...it, id });
+      res.json({ ok: true });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  router.delete('/savings/items/:id', (req, res) => {
+    const r = db.prepare('DELETE FROM savings_items WHERE id=?').run(Number(req.params.id));
+    res.json({ ok: true, deleted: r.changes });
+  });
+
+  // POST /savings/include { ключ: 'bank:<IBAN>' | 't212', включен: bool }
+  router.post('/savings/include', (req, res) => {
+    const { ключ, включен } = req.body || {};
+    if (!/^(bank:[A-Z0-9]+|t212)$/.test(String(ключ || ''))) return res.status(400).json({ error: 'Невалиден ключ' });
+    const list = loadExclude(db).filter(k => k !== ключ);
+    if (!включен) list.push(ключ);
+    saveExclude(db, list);
+    res.json({ ok: true, изключени: list });
   });
 
   // POST /accounts/baseline { iban, opening, as_of }
