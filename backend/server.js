@@ -299,6 +299,7 @@ async function main() {
   app.use('/api/inventory', require('./routes/inventory')(db));
   app.use('/api/investments', require('./routes/investments')(db));
   app.use('/api/investments/bulgar', require('./routes/bulgar')(db));
+  app.use('/api/personal/spending', require('./routes/spending')(db));
   app.use('/api/personal', require('./routes/personal')(db));
   app.use('/api/tenant', requireCapability('tenant_portal'), require('./routes/tenant')(db));
   app.use('/api/chat-learning', require('./routes/chatLearning')(db));

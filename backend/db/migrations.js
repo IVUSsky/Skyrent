@@ -881,6 +881,7 @@ function runTenantMigrations(db) {
   // Качените от портала на НАП файлове по ДДС (DEKLAR/PRODAGBI/POKUPKI/VIES) —
   // по един ред на месец; сверката със Skyrent е в routes/vat.js.
   require('../lib/vatStore').ensureVatTables(db);
+  require('../lib/spending').ensureSpendTables(db);
 
   // Manual rent payments (cash / other bank account)
   db.exec(`CREATE TABLE IF NOT EXISTS manual_rent_payments (

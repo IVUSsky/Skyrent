@@ -5,6 +5,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { apiFetch } from '../api'
 import SavingsCard from './SavingsCard'
+import SpendingCard from './SpendingCard'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell,
   PieChart, Pie, LineChart, Line,
@@ -431,6 +432,9 @@ export default function PersonalBudget() {
 
       {/* Събрани пари в брой срещу остатъка по предварителните договори */}
       <SavingsCard/>
+
+      {/* Къде отидоха парите — по месеци, до всяко плащане */}
+      <SpendingCard/>
 
       {/* 3 главни KPI: Влязох / Излязох / Останах */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
