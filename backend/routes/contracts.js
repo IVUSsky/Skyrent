@@ -7,6 +7,7 @@ const multer = require('multer');
 const { ensureTenantUser, sendWelcomeEmail } = require('../lib/tenantOnboarding');
 const { generateRentInvoice, generateDepositInvoice, autoInvoiceOnActivateOn, sendInvoiceEmail } = require('./invoices');
 const { parseRecipients } = require('../lib/email');
+const { orgFilePrefix } = require('../lib/orgFiles');
 const { optimizeMany, isDisplayable } = require('../lib/imageOptimize');
 const { imagesOnly, safeExt } = require('../lib/uploadFilter');
 const { getIssuer, issuerComplete } = require('../lib/branding');
@@ -356,6 +357,7 @@ function tenant2Block(contract = {}) {
 // opts.filenamePrefix — file prefix (default "contract"; use "protocol" for standalone)
 // opts.appendInventory — append the property inventory list (grouped by category) (default false; true for protocols)
 // opts.inventory — pre-fetched property_inventory items (with photos array per item)
+// opts.orgId — организацията на договора; дава представката на файла (lib/orgFiles.js)
 async function generateContractPDF(contract, template, issuer, photos = [], opts = {}) {
   const appendProtocol     = opts.appendProtocol     !== false;
   const includeSignatures  = opts.includeSignatures  !== false;
@@ -378,7 +380,7 @@ async function generateContractPDF(contract, template, issuer, photos = [], opts
   }
 
   return new Promise((resolve, reject) => {
-    const filename = `${filenamePrefix}_${contract.contract_number.replace(/[^a-zA-Z0-9]/g,'-')}.pdf`;
+    const filename = `${orgFilePrefix(opts.orgId)}${filenamePrefix}_${contract.contract_number.replace(/[^a-zA-Z0-9]/g,'-')}.pdf`;
     const filepath = path.join(PDF_DIR, filename);
 
     const fields  = buildFields(contract, issuer);
@@ -1025,9 +1027,9 @@ function appendHandoverProtocol(doc, contract, issuer, photos, ML, MR, PW, HEADE
 }
 
 // Generate Annex PDF
-function generateAnnexPDF(annex, contract, issuer) {
+function generateAnnexPDF(annex, contract, issuer, orgId) {
   return new Promise((resolve, reject) => {
-    const filename = `annex_${annex.annex_number.replace(/[^a-zA-Z0-9]/g, '-')}.pdf`;
+    const filename = `${orgFilePrefix(orgId)}annex_${annex.annex_number.replace(/[^a-zA-Z0-9]/g, '-')}.pdf`;
     const filepath = path.join(PDF_DIR, filename);
     // Архивираните договори нямат номер → Д<id> (иначе в PDF-а излиза "null")
     const cno = contract.contract_number || ('Д' + (contract.id || ''));
@@ -1701,7 +1703,7 @@ module.exports = function(db) {
       const photos = property_id
         ? db.prepare('SELECT * FROM property_photos WHERE property_id=? ORDER BY sort_order, created_at').all(property_id)
         : [];
-      const { filepath, filename } = await generateContractPDF(contract, template, issuer, photos, { inventory: loadInventory(db, property_id) });
+      const { filepath, filename } = await generateContractPDF(contract, template, issuer, photos, { orgId: db.orgId, inventory: loadInventory(db, property_id) });
       contract.pdf_path = filename;
 
       // Auto-generate standalone Приемо-предавателен протокол PDF (само за наемни —
@@ -1718,7 +1720,7 @@ module.exports = function(db) {
           for (const it of invItems) {
             it.photos = db.prepare(`SELECT id, type, filename, original_name FROM inventory_files WHERE inventory_id=? AND type='photo'`).all(it.id);
           }
-          const res = await generateContractPDF(contract, protocolTmpl, issuer, photos, {
+          const res = await generateContractPDF(contract, protocolTmpl, issuer, photos, { orgId: db.orgId,
             appendProtocol: false, includeSignatures: true, filenamePrefix: 'protocol',
             appendInventory: true, inventory: invItems,
           });
@@ -1793,7 +1795,7 @@ module.exports = function(db) {
       const photos = contract.property_id
         ? db.prepare('SELECT * FROM property_photos WHERE property_id=? ORDER BY sort_order, created_at').all(contract.property_id)
         : [];
-      const { filename } = await generateContractPDF(contract, template, issuer, photos, { inventory: loadInventory(db, contract.property_id) });
+      const { filename } = await generateContractPDF(contract, template, issuer, photos, { orgId: db.orgId, inventory: loadInventory(db, contract.property_id) });
 
       // Regenerate standalone protocol (with inventory + photos)
       let protocolFilename = null;
@@ -1806,7 +1808,7 @@ module.exports = function(db) {
           for (const it of invItems) {
             it.photos = db.prepare(`SELECT id, type, filename, original_name FROM inventory_files WHERE inventory_id=? AND type='photo'`).all(it.id);
           }
-          const r = await generateContractPDF(contract, protocolTmpl, issuer, photos, {
+          const r = await generateContractPDF(contract, protocolTmpl, issuer, photos, { orgId: db.orgId,
             appendProtocol: false, includeSignatures: true, filenamePrefix: 'protocol',
             appendInventory: true, inventory: invItems,
           });
@@ -1910,7 +1912,7 @@ const DEPOSIT_PARTS = ['deposit_at_signing', 'deposit_part_1', 'deposit_part_2']
         const issuer = getIssuer(db);
         const photos = fresh.property_id
           ? db.prepare('SELECT * FROM property_photos WHERE property_id=? ORDER BY sort_order, created_at').all(fresh.property_id) : [];
-        const { filename } = await generateContractPDF(fresh, template, issuer, photos, { inventory: loadInventory(db, fresh.property_id) });
+        const { filename } = await generateContractPDF(fresh, template, issuer, photos, { orgId: db.orgId, inventory: loadInventory(db, fresh.property_id) });
         let protocolFilename = contractKind(fresh.kind) === 'интернет' ? null : fresh.protocol_pdf_path;
         const protocolTmpl = contractKind(fresh.kind) === 'интернет' ? null
           : db.prepare("SELECT * FROM contract_templates WHERE name='Приемо-предавателен протокол'").get();
@@ -1919,7 +1921,7 @@ const DEPOSIT_PARTS = ['deposit_at_signing', 'deposit_part_1', 'deposit_part_2']
             const invItems = fresh.property_id
               ? db.prepare(`SELECT * FROM property_inventory WHERE property_id=? ORDER BY category, sort_order, name`).all(fresh.property_id) : [];
             for (const it of invItems) it.photos = db.prepare(`SELECT id, type, filename, original_name FROM inventory_files WHERE inventory_id=? AND type='photo'`).all(it.id);
-            const r = await generateContractPDF(fresh, protocolTmpl, issuer, photos, {
+            const r = await generateContractPDF(fresh, protocolTmpl, issuer, photos, { orgId: db.orgId,
               appendProtocol: false, includeSignatures: true, filenamePrefix: 'protocol', appendInventory: true, inventory: invItems,
             });
             protocolFilename = r.filename;
@@ -2316,7 +2318,7 @@ const DEPOSIT_PARTS = ['deposit_at_signing', 'deposit_part_1', 'deposit_part_2']
         for (const it of invItems) {
           it.photos = db.prepare(`SELECT id, type, filename, original_name FROM inventory_files WHERE inventory_id=? AND type='photo'`).all(it.id);
         }
-        const r = await generateContractPDF(contract, template, issuer, photos, {
+        const r = await generateContractPDF(contract, template, issuer, photos, { orgId: db.orgId,
           appendProtocol: false, includeSignatures: true, filenamePrefix: 'protocol',
           appendInventory: true, inventory: invItems,
         });
@@ -2484,7 +2486,7 @@ const DEPOSIT_PARTS = ['deposit_at_signing', 'deposit_part_1', 'deposit_part_2']
       const issuer = getIssuer(db);
       const annex = { contract_id: contract.id, annex_number, annex_date, new_end_date, new_monthly_rent: Number(new_monthly_rent), new_currency: new_currency || contract.currency || 'EUR', notes: notes || '' };
 
-      const filename = await generateAnnexPDF(annex, contract, issuer);
+      const filename = await generateAnnexPDF(annex, contract, issuer, db.orgId);
 
       const r = db.prepare(`
         INSERT INTO contract_annexes (contract_id, annex_number, annex_date, new_end_date, new_monthly_rent, new_currency, notes, pdf_path)
