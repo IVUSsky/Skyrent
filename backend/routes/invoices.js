@@ -10,6 +10,7 @@ const { normalizeSentAt } = require('../lib/sentAt');
 const { readSettings: monthlySettings, writeSettings: writeMonthlySettings, runMonthlyInvoicing } = require('../lib/monthlyInvoiceCron');
 const { vatSummary, vatRows } = require('../lib/vatSummary');
 const { getIssuer, issuerComplete, brandEmailHtml } = require('../lib/branding');
+const { orgFilePrefix } = require('../lib/orgFiles');
 const { reconcileInvoices } = require('../lib/invoiceReconcile');
 const { amountToWordsBG } = require('../lib/bgWords');
 const { depositSchedule } = require('../lib/depositSchedule');
@@ -165,10 +166,11 @@ async function sendInvoiceToKontrolisi(db, inv) {
 }
 
 // ─── PDF Generator ─────────────────────────────────────────────────────────
-function generatePDF(inv, issuer) {
+// orgId: организацията, чийто е документът (виж lib/orgFiles.js).
+function generatePDF(inv, issuer, orgId) {
   return new Promise((resolve, reject) => {
     const isCreditNote = inv.type === 'credit_note';
-    const filename = `${isCreditNote ? 'cn' : 'inv'}_${inv.invoice_number}.pdf`;
+    const filename = `${orgFilePrefix(orgId)}${isCreditNote ? 'cn' : 'inv'}_${inv.invoice_number}.pdf`;
     const filepath = path.join(PDF_DIR, filename);
 
     const doc = new PDFDocument({ size: 'A4', margin: 50 });
@@ -414,7 +416,7 @@ async function createSimpleInvoice(db, {
     payment_type, tax_event_date: issued_at, due_date: null, issued_at, notes,
     product, line_description,
   };
-  const { filename } = await generatePDF(inv, issuer);
+  const { filename } = await generatePDF(inv, issuer, db.orgId);
 
   const r = db.prepare(`
     INSERT INTO rent_invoices
@@ -526,7 +528,7 @@ async function generateRentInvoice(db, { property_id, month, payment_type, notes
     notes: [notes, prorataNote, addonsNote].filter(Boolean).join(' | ') || null,
   };
 
-  const { filename } = await generatePDF(inv, issuer);
+  const { filename } = await generatePDF(inv, issuer, db.orgId);
 
   const r = db.prepare(`
     INSERT INTO rent_invoices
@@ -958,7 +960,7 @@ module.exports = function(db) {
         notes: notes || null,
       };
 
-      const { filepath, filename } = await generatePDF(inv, issuer);
+      const { filepath, filename } = await generatePDF(inv, issuer, db.orgId);
 
       const r = db.prepare(`
         INSERT INTO rent_invoices
@@ -1054,7 +1056,7 @@ module.exports = function(db) {
         issued_at, tax_event_date: issued_at,
         notes: req.body?.notes || null,
       };
-      const { filename } = await generatePDF(cn, issuer);
+      const { filename } = await generatePDF(cn, issuer, db.orgId);
       const r = db.prepare(`
         INSERT INTO rent_invoices
           (invoice_number, type, related_invoice_id, credit_note_reason,
@@ -1237,7 +1239,7 @@ module.exports = function(db) {
         ? db.prepare('SELECT адрес FROM properties WHERE id=?').get(updated.property_id) : null;
       updated.property_address = upProp?.['адрес'] || '';
       const issuer  = getIssuer(db);
-      const { filename } = await generatePDF(updated, issuer);
+      const { filename } = await generatePDF(updated, issuer, db.orgId);
       db.prepare('UPDATE rent_invoices SET pdf_path=? WHERE id=?').run(filename, inv.id);
       res.json({ ok: true });
     } catch (err) { res.status(500).json({ error: err.message }); }

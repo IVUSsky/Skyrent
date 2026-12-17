@@ -382,9 +382,9 @@ async function main() {
   // ─── Daily DB backup cron + email ─────────────────────────────────────────
   try {
     const { startBackupCron, runBackup } = require('./lib/backupCron');
-    startBackupCron(orgMain);
-    // Expose a manual-trigger endpoint for admins (handy if you want a fresh
-    // copy before risky changes). Tenant role blocked.
+    startBackupCron({ controlDb, getOrgDb });
+    // Ръчно копие на базата на СОБСТВЕНАТА организация (dbProxy → org от JWT).
+    // По имейл отива само при org 1 — виж lib/backupCron.js. Tenant role blocked.
     app.post('/api/backup/run', async (req, res) => {
       if (req.user?.role === 'tenant') return res.status(403).json({ error: 'Forbidden' });
       try {
@@ -395,8 +395,14 @@ async function main() {
 
     // Manual /data zip download — bundles contracts, invoices, photos.
     // Big — not emailed; downloaded on demand. Tenant role blocked.
+    // Папките са общи за всички организации → архивът е само за org 1, и то
+    // без файловете с представка o<id>_ (на другите организации, lib/orgFiles.js).
+    // Друга организация НЕ получава тези папки — там има чужди договори и ЛК.
     app.get('/api/backup/data', (req, res) => {
       if (req.user?.role === 'tenant') return res.status(403).json({ error: 'Forbidden' });
+      if ((Number(req.user?.organization_id) || 1) !== 1) {
+        return res.status(403).json({ error: 'Архивът на файловете се изготвя от поддръжката — пишете ни.' });
+      }
       try {
         const AdmZip = require('adm-zip');
         const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -406,7 +412,7 @@ async function main() {
         // archive doesn't recursively grow.
         for (const sub of ['contracts', 'invoices', 'property_photos']) {
           const dir = path.join(dataDir, sub);
-          if (fs.existsSync(dir)) zip.addLocalFolder(dir, sub);
+          if (fs.existsSync(dir)) zip.addLocalFolder(dir, sub, (p) => !/^o\d+_/.test(path.basename(p)));
         }
         const date = new Date().toISOString().slice(0, 10);
         res.setHeader('Content-Type', 'application/zip');
