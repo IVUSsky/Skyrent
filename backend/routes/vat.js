@@ -62,7 +62,8 @@ module.exports = function (db, { orgContext } = {}) {
       invMap = new Map();
       const rows = db.prepare(`SELECT i.id, i.invoice_number, i.type, i.amount, i.vat_amount, i.recipient_name, i.tenant_name,
           COALESCE(NULLIF(i.tax_event_date,''), i.issued_at) AS doc_date, p.адрес AS property_address
-        FROM rent_invoices i LEFT JOIN properties p ON p.id = i.property_id`).all();
+        FROM rent_invoices i LEFT JOIN properties p ON p.id = i.property_id
+        WHERE i.issuer_owner_id IS NULL`).all(); // документите на собственици са в техните дневници
       for (const r of rows) { const k = R.numKey(r.invoice_number); if (k) invMap.set(k, r); }
       return invMap;
     };

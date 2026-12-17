@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { seed, patchMarketVal, seedContractTemplate, seedBgContractTemplate, seedProtocolTemplate, seedInternetContractTemplates } = require('./seed');
+const { relaxInvoiceNumberUnique } = require('../lib/invoiceIssuer');
 
 function runTenantMigrations(db) {
 
@@ -99,6 +100,13 @@ function runTenantMigrations(db) {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
   try { db.exec("ALTER TABLE properties ADD COLUMN owner_id INTEGER"); console.log('Migration: added properties.owner_id'); } catch(_) {}
+  // Собственикът като издател на фактури (lib/invoiceIssuer.js). Включва се
+  // изрично с issues_invoices=1; без него фактурите са от организацията.
+  for (const col of [
+    'issues_invoices INTEGER DEFAULT 0', "vat_number TEXT DEFAULT ''", "mol TEXT DEFAULT ''",
+    "address TEXT DEFAULT ''", "bic TEXT DEFAULT ''", "bank TEXT DEFAULT ''",
+    'vat_rate REAL DEFAULT 0', "kontrolisi_email TEXT DEFAULT ''",
+  ]) { try { db.exec('ALTER TABLE owners ADD COLUMN ' + col); } catch(_) {} }
 
   // Lifecycle stage + pre-construction tracking (2026-06-07)
   // lifecycle_stage values: active | listing | furnishing | renovating |
@@ -557,6 +565,8 @@ function runTenantMigrations(db) {
   try { db.exec("ALTER TABLE rent_invoices ADD COLUMN payment_method TEXT"); console.log('Migration: added rent_invoices.payment_method'); } catch(_) {}
   try { db.exec("ALTER TABLE rent_invoices ADD COLUMN addons_total REAL DEFAULT 0"); console.log('Migration: added rent_invoices.addons_total'); } catch(_) {}
   try { db.exec("ALTER TABLE rent_invoices ADD COLUMN addons_json TEXT"); console.log('Migration: added rent_invoices.addons_json'); } catch(_) {}
+  // Кой е издал документа: NULL = организацията, иначе owners.id (lib/invoiceIssuer.js)
+  try { db.exec("ALTER TABLE rent_invoices ADD COLUMN issuer_owner_id INTEGER"); console.log('Migration: added rent_invoices.issuer_owner_id'); } catch(_) {}
   // Депозитната фактура се връзва към ДОГОВОРА, не към имота: при смяна на
   // наемател депозитът на новия договор трябва пак да излиза за фактуриране.
   // Заварените депозитни фактури се съотнасят еднократно към договора на имота,
@@ -1210,6 +1220,14 @@ function runTenantMigrations(db) {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
   console.log('contract_annexes table ready');
+
+  // Номерацията по издател: всеки собственик има своя серия, затова номерът е
+  // уникален по (издател, номер), а не за цялата организация. Org 1 не се пипа
+  // (няма собственици-издатели; таблицата ѝ е голяма) — само останалите.
+  if (Number(db.orgId) > 1) {
+    try { if (relaxInvoiceNumberUnique(db)) console.log(`Migration: org ${db.orgId} rent_invoices — номерът е уникален по издател`); }
+    catch (e) { console.error(`Migration: org ${db.orgId} rent_invoices relax failed:`, e.message); }
+  }
 }
 
 function runControlMigrations(db) {

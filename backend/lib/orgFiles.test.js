@@ -15,4 +15,10 @@ describe('orgFilePrefix', () => {
     expect(orgFilePrefix(0)).toBe('');
     expect(orgFilePrefix(2.5)).toBe('');
   });
+  it('документ от собственик получава и представка на собственика', () => {
+    expect(orgFilePrefix(2, 5)).toBe('o2_w5_');
+    expect(orgFilePrefix(1, 5)).toBe('w5_');
+    expect(orgFilePrefix(2, null)).toBe('o2_');
+    expect(orgFilePrefix(2, 0)).toBe('o2_');
+  });
 });

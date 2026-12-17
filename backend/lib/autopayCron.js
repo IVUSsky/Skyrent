@@ -15,6 +15,7 @@ const path = require('path');
 const fs = require('fs');
 const { getAddonChargesForProperty, markDepositsCharged } = require('./addonCharges');
 const { nextInvoiceNumber } = require('./invoiceNumber');
+const { issuerForProperty, nextDocNumber } = require('./invoiceIssuer');
 
 let stripeSingleton = null;
 function getStripe() {
@@ -46,8 +47,9 @@ function ensureInvoiceForMonth(db, property, month, generatePDF) {
 
   if (!property.invoice_enabled) return null;
 
-  const issuer = getIssuer(db);
-  const invoice_number = nextInvoiceNumber(db, { rent: true });
+  // Издателят — собственикът на имота (Agency) или организацията (lib/invoiceIssuer.js)
+  const { issuer, ownerId } = issuerForProperty(db, property.id);
+  const invoice_number = nextDocNumber(db, { ownerId, rent: true });
   const vat_rate  = property.vat_exempt ? 0 : (issuer.vat_rate ? Number(issuer.vat_rate) : 0);
   const rent      = Number(property['наем'] || 0);
   const rent_net  = vat_rate > 0 ? Math.round(rent / (1 + vat_rate / 100) * 100) / 100 : rent;
@@ -91,15 +93,15 @@ function ensureInvoiceForMonth(db, property, month, generatePDF) {
       (invoice_number, type, property_id, month, tenant_name, recipient_name,
        recipient_address, recipient_eik, recipient_mol, amount, vat_rate, vat_amount,
        total, payment_type, tax_event_date, due_date, issued_at, notes,
-       addons_total, addons_json)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       addons_total, addons_json, issuer_owner_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).run(
     invoice_number, 'invoice', property.id, month, draft.tenant_name,
     draft.recipient_name, draft.recipient_address, draft.recipient_eik, draft.recipient_mol,
     amount, vat_rate, vat_amount, total,
     draft.payment_type, draft.tax_event_date, draft.due_date,
     issued_at, draft.notes,
-    addons_total, addons.items.length ? JSON.stringify(addons.items) : null
+    addons_total, addons.items.length ? JSON.stringify(addons.items) : null, ownerId
   );
   markDepositsCharged(db, r.lastInsertRowid, addons.items);
   return db.prepare('SELECT * FROM rent_invoices WHERE id=?').get(r.lastInsertRowid);

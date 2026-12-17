@@ -25,7 +25,7 @@ beforeEach(async () => {
     CREATE TABLE properties (id INTEGER PRIMARY KEY, адрес TEXT);
     CREATE TABLE rent_invoices (id INTEGER PRIMARY KEY, invoice_number TEXT, type TEXT DEFAULT 'invoice', product TEXT,
       tax_event_date TEXT, issued_at TEXT, month TEXT, recipient_name TEXT, tenant_name TEXT, amount REAL, vat_rate REAL,
-      vat_amount REAL, total REAL, paid_at TEXT, sent_at TEXT, property_id INTEGER);
+      vat_amount REAL, total REAL, paid_at TEXT, sent_at TEXT, property_id INTEGER, issuer_owner_id INTEGER);
     CREATE TABLE expense_invoices (id INTEGER PRIMARY KEY, invoice_number TEXT, invoice_date TEXT, supplier_name TEXT,
       supplier_eik TEXT, amount_no_vat REAL, vat_amount REAL, amount REAL, currency TEXT, bank_tx_id INTEGER,
       scope TEXT DEFAULT 'business', status TEXT DEFAULT 'done', месец TEXT);

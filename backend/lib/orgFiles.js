@@ -6,11 +6,15 @@
 // също име — втората презаписва PDF-а на първата, а после се сервира чуждият
 // файл. Org 1 запазва старите имена (заварените пътища в базата не се пипат);
 // всяка друга организация получава представка o<id>_.
+//
+// ownerId: документ, издаден от собственик (lib/invoiceIssuer.js) — всеки
+// собственик има своя номерация, затова и той получава представка w<id>_.
 
-function orgFilePrefix(orgId) {
+function orgFilePrefix(orgId, ownerId) {
   const id = Number(orgId);
-  if (!Number.isInteger(id) || id <= 1) return '';
-  return `o${id}_`;
+  const org = (!Number.isInteger(id) || id <= 1) ? '' : `o${id}_`;
+  const w = Number(ownerId);
+  return org + ((Number.isInteger(w) && w > 0) ? `w${w}_` : '');
 }
 
 module.exports = { orgFilePrefix };

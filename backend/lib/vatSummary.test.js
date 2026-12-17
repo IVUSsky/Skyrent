@@ -61,7 +61,7 @@ describe('справка от базата', () => {
       CREATE TABLE properties (id INTEGER PRIMARY KEY, адрес TEXT);
       CREATE TABLE rent_invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_number TEXT, type TEXT, product TEXT,
         property_id INTEGER, month TEXT, issued_at TEXT, tax_event_date TEXT, recipient_name TEXT, tenant_name TEXT,
-        amount REAL, vat_rate REAL, vat_amount REAL, total REAL, paid_at TEXT, sent_at TEXT);
+        amount REAL, vat_rate REAL, vat_amount REAL, total REAL, paid_at TEXT, sent_at TEXT, issuer_owner_id INTEGER);
       INSERT INTO properties (id, адрес) VALUES (1, 'Иширков 24, ап.1');
     `);
     const ins = db.prepare(`INSERT INTO rent_invoices (invoice_number, type, product, property_id, month, issued_at, tax_event_date, tenant_name, amount, vat_rate, vat_amount, total)
@@ -95,5 +95,14 @@ describe('справка от базата', () => {
 
   it('невалиден месец → грешка', () => {
     expect(() => vatSummary(db, '2026')).toThrow();
+  });
+
+  it('фактурите от името на собственик не влизат в ДДС на организацията', () => {
+    db.prepare(`INSERT INTO rent_invoices (invoice_number, type, product, property_id, month, issued_at, tenant_name, amount, vat_rate, vat_amount, total, issuer_owner_id)
+      VALUES ('B', 'invoice', 'наем', 1, '2026-09', '2026-09-05', 'Наемател Тест', 500, 20, 100, 600, 7)`).run();
+    const s = vatSummary(db, '2026-09');
+    expect(s.invoices.count).toBe(2);
+    expect(s.vat_due).toBe(70);
+    expect(vatRows(db, '2026-09')).toHaveLength(3);
   });
 });

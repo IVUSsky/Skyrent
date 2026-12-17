@@ -11,6 +11,7 @@ const { readSettings: monthlySettings, writeSettings: writeMonthlySettings, runM
 const { vatSummary, vatRows } = require('../lib/vatSummary');
 const { getIssuer, issuerComplete, brandEmailHtml } = require('../lib/branding');
 const { orgFilePrefix } = require('../lib/orgFiles');
+const { issuerForProperty, issuerForInvoice, nextDocNumber } = require('../lib/invoiceIssuer');
 const { reconcileInvoices } = require('../lib/invoiceReconcile');
 const { amountToWordsBG } = require('../lib/bgWords');
 const { depositSchedule } = require('../lib/depositSchedule');
@@ -134,8 +135,12 @@ function autoInvoiceOnActivateOn(db) {
 // Изпраща PDF на фактура/КИ към счетоводния (Kontrolisi) имейл. Best-effort —
 // ползва се и от ръчния бутон, и от авто-изпращането при генериране.
 async function sendInvoiceToKontrolisi(db, inv) {
-  const row = db.prepare("SELECT value FROM settings WHERE key='kontrolisi_email'").get();
-  const toEmail = row?.value;
+  // Документ, издаден от собственик (Agency), отива при НЕГОВИЯ счетоводител —
+  // никога при счетоводителя на агенцията (друго юридическо лице).
+  const { issuer, ownerId } = issuerForInvoice(db, inv);
+  const toEmail = ownerId
+    ? (db.prepare('SELECT kontrolisi_email FROM owners WHERE id=?').get(ownerId)?.kontrolisi_email || '')
+    : db.prepare("SELECT value FROM settings WHERE key='kontrolisi_email'").get()?.value;
   if (!toEmail) return { ok: false, reason: 'no_email' };
   let recipients;
   try { recipients = parseRecipients(toEmail); }
@@ -144,7 +149,6 @@ async function sendInvoiceToKontrolisi(db, inv) {
   if (!resendKey) return { ok: false, reason: 'no_resend' };
   const filepath = inv.pdf_path ? path.join(PDF_DIR, inv.pdf_path) : null;
   if (!filepath || !fs.existsSync(filepath)) return { ok: false, reason: 'no_pdf' };
-  const issuer = getIssuer(db);
   const fromEmail = process.env.RESEND_FROM_EMAIL || 'info@skycapital.pro';
   const isCN = inv.type === 'credit_note';
   const docLabel = isCN ? `Кредитно известие № ${inv.invoice_number}` : `Фактура № ${inv.invoice_number}`;
@@ -170,7 +174,7 @@ async function sendInvoiceToKontrolisi(db, inv) {
 function generatePDF(inv, issuer, orgId) {
   return new Promise((resolve, reject) => {
     const isCreditNote = inv.type === 'credit_note';
-    const filename = `${orgFilePrefix(orgId)}${isCreditNote ? 'cn' : 'inv'}_${inv.invoice_number}.pdf`;
+    const filename = `${orgFilePrefix(orgId, inv.issuer_owner_id)}${isCreditNote ? 'cn' : 'inv'}_${inv.invoice_number}.pdf`;
     const filepath = path.join(PDF_DIR, filename);
 
     const doc = new PDFDocument({ size: 'A4', margin: 50 });
@@ -396,8 +400,8 @@ async function createSimpleInvoice(db, {
   product = 'наем', line_description = null, vat_rate: vatOverride,
   contract_id = null, paid_at = null, payment_method = null,
 }) {
-  const issuer = getIssuer(db);
-  const invoice_number = nextInvoiceNumber(db, { rent: product === 'наем' });
+  const { issuer, ownerId } = issuerForProperty(db, property_id);
+  const invoice_number = nextDocNumber(db, { ownerId, rent: product === 'наем' });
   // Ставката идва от издателя, освен когато викащият я налага изрично —
   // депозитът може да се издаде и без ДДС (връщаема гаранция).
   const vat_rate   = vatOverride !== undefined && vatOverride !== null
@@ -414,7 +418,7 @@ async function createSimpleInvoice(db, {
     recipient_address, recipient_eik, recipient_mol,
     amount: net, vat_rate, vat_amount, total: grossN,
     payment_type, tax_event_date: issued_at, due_date: null, issued_at, notes,
-    product, line_description,
+    product, line_description, issuer_owner_id: ownerId,
   };
   const { filename } = await generatePDF(inv, issuer, db.orgId);
 
@@ -423,14 +427,14 @@ async function createSimpleInvoice(db, {
       (invoice_number, type, product, property_id, month, tenant_name, recipient_name,
        recipient_address, recipient_eik, recipient_mol, amount, vat_rate, vat_amount,
        total, payment_type, tax_event_date, due_date, issued_at, pdf_path, notes,
-       addons_total, addons_json, contract_id, paid_at, payment_method)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       addons_total, addons_json, contract_id, paid_at, payment_method, issuer_owner_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).run(
     invoice_number, 'invoice', product, property_id, month, inv.tenant_name,
     inv.recipient_name, inv.recipient_address, inv.recipient_eik, inv.recipient_mol,
     net, vat_rate, vat_amount, grossN,
     payment_type, issued_at, null, issued_at, filename, notes, 0, null, contract_id,
-    paid_at || null, paid_at ? (payment_method || null) : null
+    paid_at || null, paid_at ? (payment_method || null) : null, ownerId
   );
   // Авто-изпращане към счетоводител (Kontrolisi), ако е включено — best-effort
   if (kontrolisiAutoOn(db)) {
@@ -477,8 +481,8 @@ async function generateRentInvoice(db, { property_id, month, payment_type, notes
   `).get(property_id);
   const rcp = buildRecipient(recipient, tenantC, prop);
 
-  const issuer = getIssuer(db);
-  const invoice_number = nextInvoiceNumber(db, { rent: true });
+  const { issuer, ownerId } = issuerForProperty(db, property_id);
+  const invoice_number = nextDocNumber(db, { ownerId, rent: true });
   const vat_rate  = prop.vat_exempt ? 0 : (issuer.vat_rate ? Number(issuer.vat_rate) : 0);
   const fullRent  = Number(prop['наем'] || 0);
 
@@ -526,6 +530,7 @@ async function generateRentInvoice(db, { property_id, month, payment_type, notes
     due_date:       due_date       || null,
     issued_at,
     notes: [notes, prorataNote, addonsNote].filter(Boolean).join(' | ') || null,
+    issuer_owner_id: ownerId,
   };
 
   const { filename } = await generatePDF(inv, issuer, db.orgId);
@@ -535,15 +540,15 @@ async function generateRentInvoice(db, { property_id, month, payment_type, notes
       (invoice_number, type, property_id, month, tenant_name, recipient_name,
        recipient_address, recipient_eik, recipient_mol, amount, vat_rate, vat_amount,
        total, payment_type, tax_event_date, due_date, issued_at, pdf_path, notes,
-       addons_total, addons_json)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       addons_total, addons_json, issuer_owner_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).run(
     invoice_number, 'invoice', property_id, month, inv.tenant_name,
     inv.recipient_name, inv.recipient_address, inv.recipient_eik, inv.recipient_mol,
     amount, vat_rate, vat_amount, total,
     inv.payment_type, inv.tax_event_date, inv.due_date,
     issued_at, filename, inv.notes,
-    addons_total, addons.items.length ? JSON.stringify(addons.items) : null
+    addons_total, addons.items.length ? JSON.stringify(addons.items) : null, ownerId
   );
 
   markDepositsCharged(db, r.lastInsertRowid, addons.items);
@@ -767,7 +772,7 @@ module.exports = function(db) {
     }
     const padded = String(next).padStart(10, '0');
     // Не позволявай номер, който вече е издаден (би създал дубликат)
-    const exists = db.prepare('SELECT 1 FROM rent_invoices WHERE invoice_number=?').get(padded);
+    const exists = db.prepare('SELECT 1 FROM rent_invoices WHERE invoice_number=? AND issuer_owner_id IS NULL').get(padded);
     if (exists) {
       return res.status(400).json({ error: `Номер ${padded} вече е издаден. Избери по-голям.` });
     }
@@ -842,7 +847,8 @@ module.exports = function(db) {
     try {
       const { property_id, month, payment_type, notes, tax_event_date, due_date } = req.body;
       if (!property_id || !month) return res.status(400).json({ error: 'property_id и month са задължителни' });
-      if (!issuerComplete(getIssuer(db))) return res.status(400).json({ error: 'Попълнете фирмените данни (Настройки → Данни на издателя) преди да издавате фактури.', code: 'ISSUER_INCOMPLETE' });
+      const iss = issuerForProperty(db, property_id);
+      if (!issuerComplete(iss.issuer)) return res.status(400).json({ error: iss.ownerId ? 'Попълнете данните на собственика (Собственици → име и ЕИК/ЕГН) преди да издавате фактури от негово име.' : 'Попълнете фирмените данни (Настройки → Данни на издателя) преди да издавате фактури.', code: 'ISSUER_INCOMPLETE' });
       const r = await generateRentInvoice(db, { property_id, month, payment_type, notes, tax_event_date, due_date });
       if (!r.ok) {
         const map = {
@@ -913,7 +919,8 @@ module.exports = function(db) {
     try {
       const { property_id, contract_id, amount, with_vat, month, notes, payment_type, deposit_part } = req.body;
       if (!property_id) return res.status(400).json({ error: 'property_id е задължителен' });
-      if (!issuerComplete(getIssuer(db))) return res.status(400).json({ error: 'Попълнете фирмените данни (Настройки → Данни на издателя) преди да издавате фактури.', code: 'ISSUER_INCOMPLETE' });
+      const iss = issuerForProperty(db, property_id);
+      if (!issuerComplete(iss.issuer)) return res.status(400).json({ error: iss.ownerId ? 'Попълнете данните на собственика (Собственици → име и ЕИК/ЕГН) преди да издавате фактури от негово име.' : 'Попълнете фирмените данни (Настройки → Данни на издателя) преди да издавате фактури.', code: 'ISSUER_INCOMPLETE' });
       const r = await generateDepositInvoice(db, {
         property_id, contract_id: contract_id || null, amount, with_vat: !!with_vat, month, notes, payment_type,
         deposit_part: deposit_part ? Number(deposit_part) : null,
@@ -940,9 +947,9 @@ module.exports = function(db) {
       if (original.type !== 'invoice') return res.status(400).json({ error: 'Може само към фактура' });
 
       const { reason, notes } = req.body;
-      const issuer = getIssuer(db);
-      // Кредитното известие следва серията на оригиналната фактура
-      const invoice_number = nextInvoiceNumber(db, { rent: (original.product || 'наем') === 'наем' });
+      // Кредитното известие следва издателя и серията на оригиналната фактура
+      const { issuer, ownerId } = issuerForInvoice(db, original);
+      const invoice_number = nextDocNumber(db, { ownerId, rent: (original.product || 'наем') === 'наем' });
       const issued_at = new Date().toISOString().slice(0, 10);
 
       const prop = db.prepare('SELECT адрес FROM properties WHERE id = ?').get(original.property_id);
@@ -967,15 +974,15 @@ module.exports = function(db) {
           (invoice_number, type, related_invoice_id, credit_note_reason,
            property_id, month, tenant_name, recipient_name, recipient_address,
            recipient_eik, recipient_mol, amount, vat_rate, vat_amount, total,
-           payment_type, tax_event_date, issued_at, pdf_path, notes)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           payment_type, tax_event_date, issued_at, pdf_path, notes, issuer_owner_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       `).run(
         invoice_number, 'credit_note', original.id, reason || null,
         original.property_id, original.month, original.tenant_name,
         original.recipient_name, original.recipient_address,
         original.recipient_eik, original.recipient_mol,
         original.amount, original.vat_rate, original.vat_amount, original.total,
-        original.payment_type, issued_at, issued_at, filename, inv.notes
+        original.payment_type, issued_at, issued_at, filename, inv.notes, ownerId
       );
 
       // Авто-изпращане към счетоводител — best-effort, както при фактурите.
@@ -1038,8 +1045,8 @@ module.exports = function(db) {
       db.prepare("UPDATE stripe_payments SET status='refunded' WHERE id=?").run(sp.id);
 
       // Auto-generate credit note for the full invoice
-      const issuer = getIssuer(db);
-      const cn_number = nextInvoiceNumber(db);
+      const { issuer, ownerId } = issuerForInvoice(db, inv);
+      const cn_number = nextDocNumber(db, { ownerId });
       const issued_at = new Date().toISOString().slice(0, 10);
       const prop = db.prepare('SELECT адрес FROM properties WHERE id=?').get(inv.property_id);
       const reason = req.body?.reason || `Stripe refund (${refund.id})`;
@@ -1062,15 +1069,15 @@ module.exports = function(db) {
           (invoice_number, type, related_invoice_id, credit_note_reason,
            property_id, month, tenant_name, recipient_name, recipient_address,
            recipient_eik, recipient_mol, amount, vat_rate, vat_amount, total,
-           payment_type, tax_event_date, issued_at, pdf_path, notes)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           payment_type, tax_event_date, issued_at, pdf_path, notes, issuer_owner_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       `).run(
         cn_number, 'credit_note', inv.id, reason,
         inv.property_id, inv.month, inv.tenant_name,
         inv.recipient_name, inv.recipient_address,
         inv.recipient_eik, inv.recipient_mol,
         inv.amount, inv.vat_rate, inv.vat_amount, inv.total,
-        inv.payment_type, issued_at, issued_at, filename, cn.notes
+        inv.payment_type, issued_at, issued_at, filename, cn.notes, ownerId
       );
 
       // Авто-изпращане към счетоводител — best-effort, както при фактурите.
@@ -1111,17 +1118,24 @@ module.exports = function(db) {
     if (type)  { sql += ' AND type = ?';  params.push(type); }
     if (from)  { sql += ' AND issued_at >= ?'; params.push(from); }
     if (to)    { sql += ' AND issued_at <= ?'; params.push(to); }
+    if (req.query.owner === 'org') sql += ' AND issuer_owner_id IS NULL';
+    else if (req.query.owner) { sql += ' AND issuer_owner_id = ?'; params.push(Number(req.query.owner)); }
     sql += ' ORDER BY issued_at ASC, invoice_number ASC';
 
     const invoices = db.prepare(sql).all(...params);
-    const issuer = getIssuer(db);
+    const issuerCache = {};
+    const issuerOf = (inv) => {
+      const k = inv.issuer_owner_id || 0;
+      if (!issuerCache[k]) issuerCache[k] = issuerForInvoice(db, inv).issuer;
+      return issuerCache[k];
+    };
 
     const invMap = {};
     invoices.forEach(i => { invMap[i.id] = i; });
 
     const rows = invoices.map(inv => {
       const related = inv.related_invoice_id ? invMap[inv.related_invoice_id] || db.prepare('SELECT * FROM rent_invoices WHERE id=?').get(inv.related_invoice_id) : null;
-      return toCSVRow(inv, issuer, related);
+      return toCSVRow(inv, issuerOf(inv), related);
     });
 
     const bom = '\uFEFF'; // UTF-8 BOM for Excel
@@ -1206,7 +1220,7 @@ module.exports = function(db) {
       let newNumber = inv.invoice_number;
       if (invoice_number !== undefined && String(invoice_number).trim() && String(invoice_number).trim() !== inv.invoice_number) {
         newNumber = String(invoice_number).trim();
-        const dup = db.prepare('SELECT 1 FROM rent_invoices WHERE invoice_number=? AND id<>?').get(newNumber, inv.id);
+        const dup = db.prepare('SELECT 1 FROM rent_invoices WHERE invoice_number=? AND id<>? AND COALESCE(issuer_owner_id,0)=COALESCE(?,0)').get(newNumber, inv.id, inv.issuer_owner_id);
         if (dup) return res.status(400).json({ error: `Фактура с номер ${newNumber} вече съществува` });
       }
       const newTotal    = total    !== undefined ? Number(total)    : inv.total;
@@ -1238,7 +1252,7 @@ module.exports = function(db) {
       const upProp = updated.property_id
         ? db.prepare('SELECT адрес FROM properties WHERE id=?').get(updated.property_id) : null;
       updated.property_address = upProp?.['адрес'] || '';
-      const issuer  = getIssuer(db);
+      const { issuer } = issuerForInvoice(db, updated);
       const { filename } = await generatePDF(updated, issuer, db.orgId);
       db.prepare('UPDATE rent_invoices SET pdf_path=? WHERE id=?').run(filename, inv.id);
       res.json({ ok: true });

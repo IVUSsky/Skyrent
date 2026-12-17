@@ -56,6 +56,9 @@ function monthEnd(month) {
   return `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 }
 
+// Само документите, издадени от организацията. Фактурите от името на
+// собственик (Agency, issuer_owner_id) са в ДДС дневника на собственика —
+// друго юридическо лице, не на агенцията.
 function vatSummary(db, month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) throw new Error('month трябва да е ГГГГ-ММ');
   const rows = db.prepare(
@@ -64,6 +67,7 @@ function vatSummary(db, month) {
             SUM(COALESCE(vat_amount,0)) AS vat_amount, SUM(COALESCE(total,0)) AS total
        FROM rent_invoices
       WHERE date(COALESCE(NULLIF(tax_event_date,''), issued_at)) BETWEEN ? AND ?
+        AND issuer_owner_id IS NULL
       GROUP BY type, product, vat_rate`
   ).all(month + '-01', monthEnd(month));
   return { month, ...summarizeVat(rows) };
@@ -79,6 +83,7 @@ function vatRows(db, month) {
             i.paid_at, i.sent_at, p.адрес AS property_address
        FROM rent_invoices i LEFT JOIN properties p ON p.id = i.property_id
       WHERE date(COALESCE(NULLIF(i.tax_event_date,''), i.issued_at)) BETWEEN ? AND ?
+        AND i.issuer_owner_id IS NULL
       ORDER BY doc_date, i.invoice_number`
   ).all(month + '-01', monthEnd(month));
 }
